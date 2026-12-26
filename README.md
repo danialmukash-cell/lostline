@@ -5,6 +5,8 @@ Two orange backpacks came off the same train. A rider calls, corrects the line n
 
 [Русская инструкция](START_RU.md) · [Devpost copy and recording plan](DEVPOST.md) · [Architecture](ARCHITECTURE.md)
 
+![Lostline browser demo with the voice assistant and three sample reports](docs/call-desk.png)
+
 ## Run a local demo
 
 Use Python 3.11 x64. On Windows, double-click **Run.cmd**. The first run needs internet for Python dependencies. It creates a project-local virtual environment and opens [the call desk](http://127.0.0.1:8755). The model weights, tokenizer, font and illustration are included.
@@ -26,12 +28,17 @@ The text path works without accounts or external inference. For microphone acces
 2. When asked for a clue, say “A little green dinosaur hangs from the zipper.” The agent should offer staff review without reading either stored description aloud.
 3. Say “Yes, please.” Save the eight digits and open **My reports**. The status starts at pending. To try a manual search, report a purple scarf on Bus 38. To cancel, decline the last question.
 4. To test a correction, start with Line 1, then interrupt or type “Actually, Line 2” before confirming. “Repeat”, “skip” and “start over” are also understood during intake.
+5. Start a new conversation and say “Check my report.” Read your reference one digit at a time. Pause after four digits and Mira will ask for the remaining four. Say “start over” to clear a partial number. You can also enter an entire reference in **My reports**.
 
 ### See the staff side
 
 Open the [staff review queue](http://127.0.0.1:8755/desk) and sign in as `desk` with the password printed in the launcher window. Refresh the queue after filing a report. The orange backpack example should show candidate `B-024`. Move it to **At desk**, then check the reference again in the browser or by phone. Report lookups return a generic status.
 
-The launcher generates a password each time it starts, unless `LOSTLINE_DESK_PASSWORD` is set. For a hosted instance, leave the variable unset to disable the staff routes, or set a strong ASCII password through a secret manager and serve the desk only over HTTPS.
+The reviewer can compare the rider’s exact words with the stored mark. The caller only hears the review status on a follow-up call.
+
+![Sample review showing the rider’s clue and the suggested item’s inventory mark](docs/review-queue.png)
+
+The launcher generates a password each time it starts, unless `LOSTLINE_DESK_PASSWORD` is set. When serving `app:app` directly, leave the variable unset to disable the staff routes, or set a strong ASCII password through a secret manager and serve the desk only over HTTPS.
 
 The CLI is also available. From the same environment and database as the server, run `python desk.py` to see the queue. Run `python desk.py --update 12345678 desk` using the actual reference. The state values are `pending`, `desk` and `closed`.
 
@@ -45,7 +52,7 @@ The included phone adapter is ready for live testing. Credentials, a phone numbe
 2. Serve the app behind a trusted TLS reverse proxy. Use one public hostname, standard HTTPS, no path prefix and WebSocket upgrades on `/relay` and `/demo`. Preserve the Host header. Keep the SQLite file on persistent storage. For local testing, a trusted HTTPS tunnel can forward to port 8755. Keep the tunnel URL stable.
 3. Set `PUBLIC_BASE_URL` to your external origin such as `https://lostline.example.org`. Set `TWILIO_AUTH_TOKEN` through a secret manager or a private environment variable. Never commit it. Restart the server after setting both values. This demo uses Twilio's account-token webhook signatures. A custom shared signing key would need separate configuration in code.
 4. In the number’s incoming voice configuration set **A call comes in** to **Webhook**, method **HTTP POST**, URL `https://your-host/voice`. Replace the hostname. The signed webhook returns TwiML that starts a session at `wss://your-host/relay`. Both entrances reject unsigned traffic. `GET /health` reports configuration presence only.
-5. Call the number, test the three turns above, hang up and dial again. Key in all eight digits during the greeting to hear the status. Press * to reset partially entered digits. If you hear an error, inspect Twilio's Debugger, the exact external hostname, signature settings, proxy upgrades, account entitlements and your balance. Keep signature validation enabled.
+5. Call the number, test the three turns above, hang up and dial again. Speak the reference digit by digit or use the keypad. Press `*` to clear a partial keypad entry. Test both input methods. If you hear an error, inspect Twilio's Debugger, the exact external hostname, signature settings, proxy upgrades, account entitlements and your balance. Keep signature validation enabled.
 
 For a server with Python dependencies installed, run `python -m uvicorn app:app --host 0.0.0.0 --port 8000 --ws-max-size 65536 --no-access-log` behind the proxy. A Dockerfile is provided for linux/amd64 as an alternative. Mount a writable volume at `/service/data` for UID 10001. Use an edge rate limit, short call limits and spending alerts before public exposure.
 

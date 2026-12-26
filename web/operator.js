@@ -37,6 +37,9 @@ function reportRow(report) {
     element("dt", "Suggested inventory item"),
     element("dd", report.lead || "Manual search"),
   );
+  if (report.inventoryMark) {
+    details.append(element("dd", report.inventoryMark, "inventory-mark"));
+  }
 
   const action = document.createElement("form");
   const status = document.createElement("select");

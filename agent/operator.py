@@ -50,7 +50,12 @@ def operator_routes(web, password):
 
     @router.get("/api/reports")
     def reports(request: Request):
-        return JSONResponse(request.app.state.reports.recent(limit=100), headers=private)
+        state = request.app.state
+        marks = {item["id"]: item["marks"][0] for item in state.finder.catalog}
+        rows = state.reports.recent(limit=100)
+        for row in rows:
+            row["inventoryMark"] = marks.get(row["lead"])
+        return JSONResponse(rows, headers=private)
 
     @router.patch("/api/reports/{code}")
     def change(

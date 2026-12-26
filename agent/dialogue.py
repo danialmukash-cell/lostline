@@ -6,7 +6,25 @@ import secrets
 from .search import COLORS, ROUTE, color_in, norm, route_in
 
 HELLO = "Hi, I’m Mira, your AI lost and found assistant. What did you leave behind?"
-PHONE_HELLO = HELLO + " For an existing report, enter your eight digit reference."
+PHONE_HELLO = "Hi, I’m Mira, Lostline’s AI assistant. Tell me what you lost. For an update, say or key in your eight-digit reference."
+ASK_REFERENCE = "Please say your eight digits, one by one. You can pause halfway."
+REFERENCE_REQUEST = re.compile(
+    r"^(?:(?:can|could) (?:i|you) |i (?:want|need) to |please )?"
+    r"(?:check (?:the )?(?:status of )?(?:my )?(?:report|status)|"
+    r"(?:my )?(?:report status|status|reference number|reference|report number)|"
+    r"i (?:already )?have (?:a|an) (?:report|reference|existing report))"
+    r"(?: is)?(?: please)?\b"
+)
+DIGITS = dict(zip("zero one two three four five six seven eight nine".split(), "0123456789"))
+DIGITS["oh"] = "0"
+
+
+def reference_digits(text):
+    """Accept only a sequence of digits and spoken digit names, never extract from prose."""
+    parts = [DIGITS.get(word, word) for word in text.split()]
+    return "".join(parts) if all(part.isdigit() for part in parts) else ""
+
+
 STATUS = {
     "pending": "Your report is waiting for staff review.",
     "desk": "Please take your reference to the transit desk for an in-person check.",
@@ -50,7 +68,10 @@ class Call:
     def __init__(self, finder, reports, source="web", session=None):
         self.finder, self.reports, self.source = finder, reports, source
         self.session = session or secrets.token_hex(18)
-        self.stage, self.last = "item", HELLO
+        self.stage = "item"
+        self.greeting = PHONE_HELLO if source == "phone" else HELLO
+        self.last = self.greeting
+        self.partial_reference = ""
         self.item = self.color = self.route = self.clue = self.code = ""
         self.lead = None
         self.tries = 0
@@ -81,6 +102,47 @@ class Call:
             return "That’s the lookup limit for this call. Please visit the transit desk."
         return STATUS.get(self.reports.status(code), NOT_FOUND)
 
+    def reference_turn(self, text):
+        request = REFERENCE_REQUEST.match(text)
+        digits = reference_digits(text[request.end() :] if request else text)
+        if self.stage != "lookup" and not request and len(digits) < 3:
+            return None
+        if self.stage == "lookup" and text in ("start over", "restart", "reset", "try again"):
+            self.partial_reference = ""
+            return self.say("lookup", ASK_REFERENCE)
+        if self.stage == "lookup" and (NO.fullmatch(text) or text == "new report"):
+            self.partial_reference = ""
+            return self.say("item", self.greeting)
+        if request:
+            self.partial_reference = ""
+        if not digits:
+            if not request and re.search(r"\b(lost|left|forgot|misplaced)\b", text):
+                self.partial_reference = ""
+                self.stage = "item"
+                return None
+            return self.say(
+                "lookup",
+                ASK_REFERENCE
+                if not self.partial_reference
+                else "Please continue with the remaining digits, or say start over.",
+            )
+        # A complete reference replaces a partial attempt after an interruption.
+        code = digits if len(digits) == 8 else self.partial_reference + digits
+        if len(code) > 8:
+            self.partial_reference = ""
+            return self.say("lookup", "I heard too many digits. " + ASK_REFERENCE)
+        if len(code) < 8:
+            self.partial_reference = code
+            left = 8 - len(code)
+            return self.say(
+                "lookup",
+                "One more digit, please."
+                if left == 1
+                else f"Please say the remaining {left} digits.",
+            )
+        self.partial_reference = ""
+        return self.say("item", self.lookup(code))
+
     def propose(self):
         reason = (
             "I have a possible match. Staff will need to verify it."
@@ -108,6 +170,10 @@ class Call:
             "pardon",
         ):
             return self.last
+        if self.stage in ("item", "lookup") and not self.item:
+            reply = self.reference_turn(text)
+            if reply is not None:
+                return reply
         if NO.fullmatch(text) and (self.stage == "confirm" or text not in ("no", "nope")):
             return self.say("cancelled", "All right. I haven’t filed anything.")
         if BLOCKED.search(raw):
@@ -127,14 +193,19 @@ class Call:
                 f"Filed for staff review. Your reference is {ref}. Keep it for the transit desk.{hint}",
             )
         if text in ("start over", "restart", "reset", "new report"):
+            attempts = self.lookup_count
             self.__init__(self.finder, self.reports, self.source, self.session)
+            self.lookup_count = attempts
             return self.last
 
         # Corrections override earlier route and item facts. A mark's color
         # must never overwrite the color of the item it is attached to.
         changed = bool(FIX.search(text))
         if changed:
-            text = FIX.split(text)[-1].strip() or text
+            correction = FIX.split(text)[-1].strip()
+            # Keep the item when someone fixes only the route in the same breath.
+            if not route_in(correction) or self.finder.item(correction, allow_semantic=False):
+                text = correction or text
         text = re.sub(r"\bnot (?:the )?(line|bus|train|route|tram) \w+\b", "", text).strip()
         text = re.sub(r"\bnot (" + "|".join(COLORS) + r")\b", "", text)
         # Split a one-breath report into the public description and optional mark.

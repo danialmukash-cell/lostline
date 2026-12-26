@@ -60,6 +60,12 @@
 .report dd + dt {
   margin-top: 10px;
 }
+.report .inventory-mark {
+  margin-top: 4px;
+  padding-left: 11px;
+  border-left: 3px solid var(--orange);
+  color: #3a526e;
+}
 .report label {
   display: block;
   font-size: 14px;

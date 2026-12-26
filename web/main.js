@@ -154,6 +154,12 @@ function choices(s) {
         submit(ex[1]);
       }),
     );
+  } else if (phase === "lookup") {
+    buttons.append(
+      button("Clear digits", () => submit("Start over")),
+      button("New report", () => submit("New report")),
+    );
+    list.append(buttons);
   } else if (phase === "detail" || phase === "retry") {
     const ex = samples.find(
       (ex) =>
@@ -285,8 +291,10 @@ function submit(value) {
     notice("Please use a shorter description.");
     return;
   }
+  const isReference = ["item", "lookup"].includes(phase) &&
+    /^(?:(?:my )?(?:reference|report)(?: number)?(?: is)?\s+)?(?:\d[ .,-]*){1,8}$/i.test(value.trim());
   if (
-    /@|\d(?:[ .-]*\d){5,}|\b(passcode|password|pin code|credit card|social security)\b/i.test(
+    !isReference && /@|\d(?:[ .-]*\d){5,}|\b(passcode|password|pin code|credit card|social security)\b/i.test(
       value,
     )
   ) {
@@ -300,7 +308,7 @@ function submit(value) {
   waiting = true;
   $("choices").replaceChildren();
   $("message").value = "";
-  message(value, true);
+  message(isReference ? "Reference digits" : value, true);
   scrollEnd();
   enable();
   if (inCall) $("voiceState").textContent = "Searching…";
@@ -503,7 +511,7 @@ $("help").onclick = () => {
     ],
     [
       "3. Confirm before filing",
-      "Only a clear yes creates a report. A possible match goes to staff for review. Keep your reference to check its status.",
+      "Say yes to file a report. To follow up, start a new conversation and say “Check my report.” Read the eight digits one by one, pausing halfway if you like.",
     ],
     [
       "About this demo",

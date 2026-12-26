@@ -64,6 +64,60 @@ class LostlineTests(unittest.TestCase):
         self.assertEqual(self.call.lead, "B-036")
         self.assertEqual(self.call.stage, "confirm")
 
+    def test_same_turn_correction_keeps_item(self):
+        self.call.turn("I left my orange backpack on line one, sorry, actually line two.")
+        self.assertEqual(self.call.label, "orange backpack")
+        self.assertEqual(self.call.route, "Line 2")
+        self.assertEqual(self.call.stage, "detail")
+
+    def test_voice_status_in_parts_through_relay(self):
+        self.call.turn(BAG)
+        self.call.turn(DINO)
+        self.call.turn("Yes")
+        code = self.call.code
+        self.call.reports.update_status(code, "desk")
+        names = "oh one two three four five six seven eight nine".split()
+        first = " ".join(names[int(d)] for d in code[:4])
+        headers = {
+            "X-Twilio-Signature": SIGN.compute_signature("wss://rail.example.invalid/relay", {})
+        }
+        with self.client.websocket_connect("/relay", headers=headers) as ws:
+            ws.send_json({"type": "setup", "callSid": "CA_spoken_status"})
+            for phrase, expected in [
+                ("Check my report", "eight digits"),
+                (first, "remaining 4"),
+                (code[4:], STATUS["desk"]),
+                ("Repeat", STATUS["desk"]),
+                ("My reference number is " + code, STATUS["desk"]),
+            ]:
+                ws.send_json({"type": "prompt", "last": True, "voicePrompt": phrase})
+                reply = ws.receive_json()["token"]
+                self.assertIn(expected, reply)
+                self.assertNotIn("dinosaur", reply)
+                self.assertNotIn("B-024", reply)
+
+    def test_reference_restart_and_limit(self):
+        self.call.turn("Check status")
+        self.call.turn("one oh two")
+        self.assertEqual(self.call.partial_reference, "102")
+        self.call.turn("Start over")
+        self.assertEqual(self.call.partial_reference, "")
+        self.assertIn("too many", self.call.turn("123456789"))
+        self.call.turn("New report")
+        self.assertEqual(self.call.stage, "item")
+        for _ in range(4):
+            self.call.turn("12345678")
+        self.call.turn("Start over")
+        self.assertIn("limit", self.call.turn("12345678"))
+        self.assertEqual(self.rows(), [])
+
+    def test_abandon_lookup_and_describe_a_loss(self):
+        self.call.turn("Check status")
+        self.call.turn("two three")
+        self.call.turn(BAG)
+        self.assertEqual(self.call.partial_reference, "")
+        self.assertEqual(self.call.stage, "detail")
+
     def test_ambiguous_bag_and_conflicting_color(self):
         self.call.turn("I forgot an orange bag on line two")
         self.assertEqual(self.call.stage, "item")
@@ -272,6 +326,8 @@ class LostlineTests(unittest.TestCase):
         found = next(report for report in response.json() if report["code"] == self.call.code)
         self.assertEqual(found["lead"], "B-024")
         self.assertEqual(found["clue"], DINO)
+        self.assertIn("dinosaur", found["inventoryMark"])
+        self.assertNotIn("inventoryMark", self.call.view())
         route = f"/desk/api/reports/{self.call.code}"
         self.assertEqual(
             self.client.patch(route, json={"previous": "pending", "status": "desk"}).status_code,

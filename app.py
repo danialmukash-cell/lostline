@@ -47,7 +47,9 @@ def build(db=None, public=None, token=None, desk_password=None):
         yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    password = desk_password if desk_password is not None else os.getenv("LOSTLINE_DESK_PASSWORD", "")
+    password = (
+        desk_password if desk_password is not None else os.getenv("LOSTLINE_DESK_PASSWORD", "")
+    )
     app.include_router(operator_routes(WEB, password))
 
     @app.get("/health")
@@ -182,6 +184,12 @@ async def serve_phone(ws, call):
             try:
                 if kind == "reference":
                     reply = await asyncio.to_thread(call.lookup, value)
+                    call.partial_reference = ""
+                    if call.stage in ("item", "lookup"):
+                        call.say("item", reply)
+                elif kind == "clear":
+                    call.partial_reference = ""
+                    reply = call.say("item", value) if call.stage == "lookup" else value
                 elif kind == "speech":
                     reply = await asyncio.to_thread(call.turn, value)
                 else:
@@ -216,7 +224,7 @@ async def serve_phone(ws, call):
                 d = str(data.get("digit", ""))
                 if d == "*":
                     digits = ""
-                    action = ("prompt", "Enter the eight digits again, or describe your item.")
+                    action = ("clear", "Enter the eight digits again, or describe your item.")
                 elif re.fullmatch("[0-9]", d):
                     digits += d
                     if len(digits) < 8:
