@@ -1,0 +1,62 @@
+# Lostline
+[MIT license](LICENSE) · Twilio Voice AI Hackathon · Track 1
+
+Two orange backpacks came off the same train. A rider calls, corrects the line number and describes a toy hanging from the zipper. Mira finds a possible lead and asks permission to file it. A human at the transit desk decides whether the item goes home.
+
+[Русская инструкция](START_RU.md) · [Devpost copy and recording plan](DEVPOST.md) · [Architecture](ARCHITECTURE.md)
+
+## Run a local demo
+
+Use Python 3.11 x64. On Windows, double-click **Run.cmd**. The first run needs internet for Python dependencies. It creates a project-local virtual environment and opens [the call desk](http://127.0.0.1:8755). The model weights, tokenizer, font and illustration are included.
+
+On macOS or Linux with a supported x86-64 CPU, from this directory run the following commands.
+
+```sh
+python3.11 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python launch.py
+```
+
+The text path works without accounts or external inference. For microphone access try Chrome or Edge on localhost or HTTPS. Browser speech recognition and synthesis depend on the browser and installed voices and may use online services. Click the mic during playback to interrupt. The browser is a separate client of the same dialogue engine. **It does not place a Twilio phone call.**
+
+### Reproduce the main story
+
+1. Choose the orange backpack example or say “I left my orange backpack on Line 2.”
+2. When asked for a clue, say “A little green dinosaur hangs from the zipper.” The agent should offer staff review without reading either stored description aloud.
+3. Say “Yes, please.” Save the eight digits and open **My reports**. The status starts at pending. To try a manual search, report a purple scarf on Bus 38. To cancel, decline the last question.
+4. To test a correction, start with Line 1, then interrupt or type “Actually, Line 2” before confirming. “Repeat”, “skip” and “start over” are also understood during intake.
+
+### See the staff side
+
+Open the [staff review queue](http://127.0.0.1:8755/desk) and sign in as `desk` with the password printed in the launcher window. Refresh the queue after filing a report. The orange backpack example should show candidate `B-024`. Move it to **At desk**, then check the reference again in the browser or by phone. Report lookups return a generic status.
+
+The launcher generates a password each time it starts, unless `LOSTLINE_DESK_PASSWORD` is set. For a hosted instance, leave the variable unset to disable the staff routes, or set a strong ASCII password through a secret manager and serve the desk only over HTTPS.
+
+The CLI is also available. From the same environment and database as the server, run `python desk.py` to see the queue. Run `python desk.py --update 12345678 desk` using the actual reference. The state values are `pending`, `desk` and `closed`.
+
+`LOSTLINE_DB` overrides the default `data/reports.sqlite3`. The server stores a reference, item, route, optional clue, possible lead ID, timestamp, channel, session key and review state. It does not save audio, the full conversation or the caller’s phone number. Typed or spoken personal data could still enter a field. Use fictional information. The browser remembers up to 20 reports locally. Clearing history does not delete server records.
+
+## Connect a real Twilio number
+
+The included phone adapter is ready for live testing. Credentials, a phone number and hosting are outside this package. No outgoing call endpoint is present.
+
+1. Use a Twilio account with access to [ConversationRelay](https://www.twilio.com/docs/voice/conversationrelay/onboarding), complete the required onboarding and obtain a voice-capable number. Check your available balance and the [hackathon resources](https://twilio.devpost.com/resources) first.
+2. Serve the app behind a trusted TLS reverse proxy. Use one public hostname, standard HTTPS, no path prefix and WebSocket upgrades on `/relay` and `/demo`. Preserve the Host header. Keep the SQLite file on persistent storage. For local testing, a trusted HTTPS tunnel can forward to port 8755. Keep the tunnel URL stable.
+3. Set `PUBLIC_BASE_URL` to your external origin such as `https://lostline.example.org`. Set `TWILIO_AUTH_TOKEN` through a secret manager or a private environment variable. Never commit it. Restart the server after setting both values. This demo uses Twilio's account-token webhook signatures. A custom shared signing key would need separate configuration in code.
+4. In the number’s incoming voice configuration set **A call comes in** to **Webhook**, method **HTTP POST**, URL `https://your-host/voice`. Replace the hostname. The signed webhook returns TwiML that starts a session at `wss://your-host/relay`. Both entrances reject unsigned traffic. `GET /health` reports configuration presence only.
+5. Call the number, test the three turns above, hang up and dial again. Key in all eight digits during the greeting to hear the status. Press * to reset partially entered digits. If you hear an error, inspect Twilio's Debugger, the exact external hostname, signature settings, proxy upgrades, account entitlements and your balance. Keep signature validation enabled.
+
+For a server with Python dependencies installed, run `python -m uvicorn app:app --host 0.0.0.0 --port 8000 --ws-max-size 65536 --no-access-log` behind the proxy. A Dockerfile is provided for linux/amd64 as an alternative. Mount a writable volume at `/service/data` for UID 10001. Use an edge rate limit, short call limits and spending alerts before public exposure.
+
+## Verification
+
+Run `python -m unittest discover -s tests -v` from this directory in the installed environment. The suite uses real local MiniLM inference, a temporary database, simulated signed Twilio messages, and browser WebSocket requests. It does not contact Twilio. Live speech recognition, carrier audio quality, the public proxy and a real call require a separate test.
+
+## Scope and credits
+
+This is an English-language prototype with ten fictional items. Its semantic classifier and clue matcher use a neural sentence encoder. Dialogue, consent, route extraction and database operations use explicit code. The agent handles a bounded set of phrases. Similarity can miss a good lead or nominate a wrong one. References disclose a generic status and cannot serve as proof of ownership. For deployment with real inventory, keep evidence outside the public repository, add authenticated staff access, retention limits, abuse controls and operational review.
+
+- Original code under [MIT](LICENSE). Art created for this prototype using OpenAI image generation. The city view is an illustration inspired by Almaty. The transit network is fictional.
+- [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/tree/1110a243fdf4706b3f48f1d95db1a4f5529b4d41), Sentence Transformers, [Apache 2.0](model/LICENSE.txt). The unmodified `onnx/model_quint8_avx2.onnx` and `tokenizer.json` come from the linked revision. Model SHA-256 `b941bf19f1f1283680f449fa6a7336bb5600bdcd5f84d10ddc5cd72218a0fd21`.
+- [DM Sans](https://fontsource.org/fonts/dm-sans/about) Latin variable font, [SIL OFL](web/assets/OFL.txt). Third-party components retain their own licenses.

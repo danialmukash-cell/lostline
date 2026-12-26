@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Review queue · Lostline</title>
+    <link rel="icon" href="/static/assets/mark.svg" />
+    <link rel="stylesheet" href="/static/style.css" />
+    <link rel="stylesheet" href="/static/operator.css" />
+    <script defer src="/static/operator.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="wrap staff-header">
+        <div class="brand"><img src="/static/assets/mark.svg" width="40" height="40" alt="" />Lostline</div>
+        <a href="/">Call desk</a>
+      </div>
+    </header>
+    <main class="wrap">
+      <div class="intro staff-intro">
+        <div>
+          <h1>Review queue</h1>
+          <p>Compare the caller’s clue with the item in storage before arranging a visit.</p>
+        </div>
+        <button class="secondary" id="refresh" type="button">Refresh</button>
+      </div>
+      <div class="queue-tabs" role="group" aria-label="Filter by report status">
+        <button type="button" data-status="pending" aria-pressed="true">Pending</button>
+        <button type="button" data-status="desk" aria-pressed="false">At desk</button>
+        <button type="button" data-status="closed" aria-pressed="false">Closed</button>
+        <button type="button" data-status="all" aria-pressed="false">All</button>
+      </div>
+      <p class="queue-notice" id="queue-notice" role="status">Loading reports…</p>
+      <div id="queue" aria-label="Reports"></div>
+      <footer>Latest 100 reports</footer>
+    </main>
+  </body>
+</html>

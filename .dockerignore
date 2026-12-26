@@ -1,0 +1,11 @@
+**
+!app.py
+!desk.py
+!requirements.txt
+!agent/
+!agent/**
+!model/
+!model/**
+!web/
+!web/**
+**/__pycache__/
