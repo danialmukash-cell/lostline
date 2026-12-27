@@ -138,6 +138,9 @@ test("a corrected report goes through the running call", () => {
   assert.deepStrictEqual(page.socket.sent, ["New report"]);
   page.answer(filed);
   assert.doesNotMatch(page.nodes.choices.textContent, /corrected/);
+  // After the goodbye nothing more can be sent through this call.
+  page.answer({ ...filed, correction: true, ended: true });
+  assert.doesNotMatch(page.nodes.choices.textContent, /corrected/);
 });
 
 test("a connection lost before filing offers to reconnect", () => {

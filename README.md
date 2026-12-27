@@ -43,7 +43,7 @@ The launcher generates a password each time it starts, unless `LOSTLINE_DESK_PAS
 
 The CLI is also available. From the same environment and database as the server, run `python desk.py` to see the queue. Run `python desk.py --update 12345678 desk` using the actual reference. The state values are `pending`, `desk` and `closed`.
 
-`LOSTLINE_DB` overrides the default `data/reports.sqlite3`. The server stores a reference, item, route, optional clue, possible lead ID, timestamp, channel, session key and review state. It does not save audio, the full conversation or the caller’s phone number. Typed or spoken personal data could still enter a field. Use fictional information. The browser remembers up to 20 reports locally. Clearing history does not delete server records.
+`LOSTLINE_DB` overrides the default `data/reports.sqlite3`. The server stores a reference, item, route, optional clue, possible lead ID, timestamp, channel, session key and review state. It does not save audio, the full conversation or the caller’s phone number. The agent asks callers to leave out names, addresses and phone numbers, and it drops a name when the sentence introduces one. A bare name, or one read from a label (“it says Anna Smith”), can still enter the clue. Use fictional information. The browser remembers up to 20 reports locally. Clearing history does not delete server records.
 
 ## Connect a real Twilio number
 

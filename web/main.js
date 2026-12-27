@@ -220,7 +220,7 @@ function choices(s) {
           "primary",
         ),
       );
-    if (s.correction && ready())
+    if (s.correction && ready() && !s.ended)
       buttons.append(
         button("File a corrected one", () => submit("New report"), "primary"),
       );

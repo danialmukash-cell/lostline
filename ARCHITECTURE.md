@@ -31,7 +31,7 @@ flowchart TD
 
 ## Where the code is
 
-`agent/phrases.py` holds pure functions that read one sentence: yes, no, side questions, digits, routes and colors. Consent is a closed list of phrases, read word by word. A reason or a polite “if you can” may follow a yes. A plea without a yes (“please help me find it”), a new fact, a question or a condition asks again. The list is checked in one pass, so that a long repeated line cannot stall the server. `agent/search.py` recognizes items and matches clues. `agent/dialogue.py` keeps the state of one conversation and decides what to ask next. `agent/phone.py` turns ConversationRelay frames, keys and silence into turns. `app.py` checks signatures and connects the two clients.
+`agent/phrases.py` holds pure functions that read one sentence: yes, no, side questions, digits, routes and colors. Consent is a closed list of phrases, read word by word. A reason or a polite “if you can” may follow a yes. A plea without a yes (“please help me find it”), a new fact, a question or a condition asks again. The list is checked in one pass, so that a long repeated line cannot stall the server. “I found it” cancels an open report, but not when the sentence tells where the item was bought, doubts the find or names something else that is still gone. `agent/search.py` recognizes items and matches clues. `agent/dialogue.py` keeps the state of one conversation and decides what to ask next. `agent/phone.py` turns ConversationRelay frames, keys and silence into turns. `app.py` checks signatures and connects the two clients.
 
 ## Voice path
 

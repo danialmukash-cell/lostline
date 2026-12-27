@@ -81,7 +81,8 @@ NOUN_WORDS = "(?:" + "|".join(sorted(map(re.escape, NOUNS), key=len, reverse=Tru
 NOUN = re.compile(rf"\b{NOUN_WORDS}\b")
 # "Laptop bag" is a bag and "phone charger" is a charger.
 PART = re.compile(
-    r" (bag|case|charger|cable|cord|strap|stand|cover|sleeve|card|fob|box|opener|pouch|adapter)\b"
+    r" (bag|case|charger|cable|cord|strap|stand|cover|sleeve|card|fob|box|opener|pouch|adapter|leash|lead|collar|bow|"
+    r"carrier|lens|tripod|lock(?! screen)|mouthpiece|helmet|pump)\b"
 )
 OTHER_BOTTLE = re.compile(r"\b(wine|baby|perfume|milk|beer|pill|medicine) $")
 VERB = re.compile(r"\b(?:can|could|to|let me|let|please|would|will|ill|you|i) $|^$")
