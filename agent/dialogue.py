@@ -717,6 +717,7 @@ class Call:
     def next_report(self, raw, text):
         if self.filed >= MAX_REPORTS:
             return LIMIT
+        self.correction = None
         first, route, waiting = self.code, self.route, self.waiting
         start = f"Your last reference was {self.spell(first)}. "
         found = None if say.NEW_REPORT.fullmatch(text) else self.names_next(text) and nouns_in(text)

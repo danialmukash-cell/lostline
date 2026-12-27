@@ -48,7 +48,10 @@ function openPage() {
     constructor() {
       sockets.push(this);
     }
-    send() {}
+    sent = [];
+    send(data) {
+      this.sent.push(JSON.parse(data).text);
+    }
     close() {
       this.readyState = 3;
       this.onclose();
@@ -107,6 +110,15 @@ test("a lost connection leaves the receipt on the page", () => {
     assert.match(shown, /New report/, question);
     if (question) assert.match(page.nodes.hint.textContent, /Connection closed/);
   }
+});
+
+test("the button for a second item names it, so a pending correction cannot take its place", () => {
+  const page = openPage();
+  page.answer({ phase: "item", message: "Hello." });
+  page.answer({ ...filed, next: "umbrella" });
+  const buttons = page.nodes.choices.children.at(-1).children;
+  buttons.find((b) => /Report your umbrella/.test(b.textContent)).onclick();
+  assert.deepStrictEqual(page.socket.sent, ["My umbrella"]);
 });
 
 test("a connection lost before filing offers to reconnect", () => {

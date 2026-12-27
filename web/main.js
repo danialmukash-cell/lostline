@@ -216,7 +216,7 @@ function choices(s) {
       buttons.append(
         button(
           `Report your ${s.next}`,
-          () => (ready() ? submit("New report") : reset()),
+          () => (ready() ? submit(`My ${s.next}`) : reset()),
           "primary",
         ),
       );

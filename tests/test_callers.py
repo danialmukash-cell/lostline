@@ -668,6 +668,15 @@ class ThirdRound(Conversation):
             call.turn(line)
         self.assertEqual((call.label, call.route, call.corrects), ("red backpack", "Line 2", first))
 
+    def test_the_waiting_item_comes_before_a_correction_when_it_is_named(self):
+        call = self.talk(
+            "I lost my hat on Line 1 and an umbrella on bus 12", "yes", "It was Line 3."
+        )
+        call.turn("My umbrella")
+        self.assertEqual((call.item, call.route, call.corrects), ("umbrella", "Bus 12", ""))
+        call.turn("yes")
+        self.assertIn("What else", call.turn("new report"))
+
     def test_a_question_in_between_keeps_the_correction(self):
         call = self.talk(
             BAG, DINO, "Yes.", "It was a red one.", "How long will it take?", "new report"
