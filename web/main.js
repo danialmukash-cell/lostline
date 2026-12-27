@@ -220,8 +220,17 @@ function choices(s) {
           "primary",
         ),
       );
+    if (s.correction && ready())
+      buttons.append(
+        button("File a corrected one", () => submit("New report"), "primary"),
+      );
     buttons.append(
-      button("New report", reset, s.next ? "" : "primary", "refresh"),
+      button(
+        "New report",
+        reset,
+        s.next || s.correction ? "" : "primary",
+        "refresh",
+      ),
     );
     if (s.code)
       buttons.append(button("Check status", () => showHistory(s.code)));
@@ -273,13 +282,12 @@ function connect(autoVoice = false) {
   };
   sock.onclose = () => {
     if (ws !== sock) return;
-    const unanswered = waiting;
     clearTimeout(timeout);
     waiting = false;
     endVoice();
     enable();
     if (finished()) {
-      if (!unanswered) return;
+      if (state.ended) return;
       choices(state);
       notice("Connection closed. Your report stays filed.");
     } else {

@@ -1,7 +1,7 @@
 """How well a caller's own words find the right item.
 
-clues.json holds 373 true clues and 377 clues about something else, in three sets. Their authors
-saw only the inventory. On the first run the matcher found 148 of 150, 111 of 120 and 117 of 120
+clues.json holds 373 true clues and 377 clues about something else, from three sets without the
+repeats. Their authors saw only the inventory. On the first run the matcher found 148 of 150, 111 of 120 and 117 of 120
 owners, and gave a lead to 10 of 150, 9 of 120 and 3 of 120 others. The rules were improved with
 these sets afterwards, so the rates below guard against a step back and do not predict new callers."""
 

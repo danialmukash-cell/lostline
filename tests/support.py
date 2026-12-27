@@ -28,6 +28,7 @@ class Conversation(unittest.TestCase):
     def talk(self, *lines, source="phone"):
         call = Call(FINDER, self.reports, source)
         call.replies = [call.turn(line) for line in lines]
+        call.last_reply = call.replies[-1] if lines else ""
         return call
 
     def rows(self, call):

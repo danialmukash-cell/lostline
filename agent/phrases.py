@@ -100,6 +100,17 @@ def tidy(raw):
     return " ".join(_SHORT_IS.sub(r"\1 is ", HESITATION.sub("", raw)).split())
 
 
+_OFFICE = re.compile(
+    r"\b(?:lost (?:and|&|n) found|(?<!i )lost property)(?: (?:office|desk|department|line|service|centre|center))?\b",
+    re.I,
+)
+
+
+def without_office(raw):
+    """ "Is this the lost property?" names the desk, not something that was lost."""
+    return _OFFICE.sub("desk", raw)
+
+
 def words_between(raw, start, end=None):
     """The caller's own spelling for characters start:end of norm(raw)."""
     text, spans = norm(raw), [m.span() for m in WORD.finditer(plain(raw))]
@@ -134,18 +145,27 @@ def spoken_only(core, extra):
 
     Every position is tried once. One expression for the whole line would try every way
     to split it, and a long "bye bye bye" would stall all calls."""
-    phrase, needed = re.compile(choice(core, extra)), re.compile(rf"\b{core}\b")
+    needed, other = re.compile(core), re.compile(extra)
+    quick = re.compile(rf"\b{core}\b")
 
     def read(text):
-        if not needed.search(text):
+        if not quick.search(text):
             return False
         words = text[_LEAD.match(text).end() :].split()
-        reached = {0}
+        # Two ways to arrive behind a word: with a phrase from `core` so far, or without.
+        # The "sure" in "I am sure" belongs to the longer phrase and does not count.
+        reached = {(0, False)}
         for start in range(len(words)):
-            if start in reached:
-                ends = range(start + 1, min(start + LONGEST, len(words)) + 1)
-                reached.update(e for e in ends if phrase.fullmatch(" ".join(words[start:e])))
-        return len(words) in reached
+            for end in range(start + 1, min(start + LONGEST, len(words)) + 1):
+                told = {t for t in (True, False) if (start, t) in reached}
+                if not told:
+                    break
+                phrase = " ".join(words[start:end])
+                if needed.fullmatch(phrase):
+                    reached.add((end, True))
+                if other.fullmatch(phrase):
+                    reached.update((end, t) for t in told)
+        return (len(words), True) in reached
 
     return read
 
@@ -175,10 +195,11 @@ _CLEAR_YES = choice(
 )
 _FILE = (
     "(?:(?:file|submit|log|send) (?:it|that|this|one|the thing)|"
-    "(?:file|submit|log|send|make|create) (?:(?:the|a|my) )?(?:report|claim))"
+    "(?:file|submit|log|send|make|create) (?:(?:the|a|my) )?(?:report|claim)|report (?:it|that|this))"
     "(?: (?:to|with) (?:the )?(?:staff|desk))?"
 )
-# "Yes please, I can't get about without it": a reason does not take the yes back.
+# "Yes please, I can't get about without it": a reason does not take the yes back. Without
+# a yes it is only a plea, such as "please help me" or "please, it's important".
 _REASON = choice(
     "i (?:(?:really|badly|do) )*(?:need|want|miss|love)(?: (?:it|them|that|this|to))?(?: back)?",
     r"i (?:really )?(?:cant|cannot|dont know how to) (?:\w+ ){1,3}without (?:it|them)",
@@ -190,71 +211,75 @@ _REASON = choice(
     "as (?:soon|fast|quickly) as (?:possible|you can)",
     "(?:im|i am) (?:very |quite |pretty |absolutely )?sure",
     "(?:my )?(?:love|darling|friend|mate|pal)",
+    "(?:id|i would|i) (?:really |much )?appreciate (?:it|that)",
+    "(?:id|i would) be (?:very |so |most )?(?:grateful|thankful|glad|happy)",
+    "i (?:really |just )?(?:have to|have got to|gotta|got to|need to|must) (?:go|run|leave)(?: now)?",
+    "(?:i have|ive got|i have got|theres) no time|(?:im|i am) in a (?:hurry|rush)",
 )
-_agrees = spoken_only(
-    choice(
-        _CLEAR_YES,
-        "please do",
-        "please",
-        "go ahead",
-        "go on",
-        "go for it",
-        "proceed",
-        "submit",
-        "very well",
-        "do it",
-        "lets do (?:it|that)",
-        "i do",
-        "i would",
-        "i confirm",
-        "confirm(?:ed)?",
-        "correct",
-        "exactly",
-        "thats (?:right|correct)",
-        "that is (?:right|correct)",
-        "(?:that |it |this )?sounds (?:good|great|fine|perfect|right|lovely)",
-        "that (?:would|will) be (?:good|great|fine|perfect|lovely|nice|helpful)",
-        _FILE,
-        rf"(?:id like to|i would like to|i want to|i want you to|lets) {_FILE}",
-        "you (?:can|may|should)",
-        "(?:id|i would) like that",
-    ),
-    choice(
-        "and",
-        "then",
-        "now",
-        "just",
-        "for me",
-        "ok",
-        "okay",
-        "alright",
-        "all right",
-        "fine",
-        "good",
-        "great",
-        "perfect",
-        "it is",
-        "oh",
-        "dear",
-        "maam",
-        "sir",
-        "go",
-        "do that",
-        "obviously",
-        "why not",
-        "no problem",
-        "im back",
-        "that works",
-        "i (?:suppose|guess)(?: so)?",
-        "thats (?:all|it|everything|fine|good|great|ok|okay|alright|perfect)",
-        "a lot",
-        "for (?:your|the) help",
-        "(?:good ?)?bye",
-        "have a (?:good|nice|great|lovely) (?:day|one|evening|night)",
-        _REASON,
-        POLITE,
-    ),
+_FILE_IT = choice(
+    "please do(?: report)?",
+    "do report",
+    "go ahead",
+    "go for it",
+    "proceed",
+    "(?:lets )?do (?:it|that)",
+    "i confirm",
+    _FILE,
+    rf"(?:id like (?:you )?to|i would like (?:you )?to|i want (?:you )?to|lets) {_FILE}",
 )
+_WEAK_YES = choice(
+    "please",
+    "go on",
+    "submit",
+    "very well",
+    "i do",
+    "i would",
+    "confirm(?:ed)?",
+    "correct",
+    "exactly",
+    "thats (?:right|correct)",
+    "that is (?:right|correct)",
+    "(?:its|it is) (?:right|correct)",
+    "(?:that |it |this )?sounds (?:good|great|fine|perfect|right|lovely)",
+    "that (?:would|will) be (?:good|great|fine|perfect|lovely|nice|helpful)",
+    "you (?:can|may|should)",
+    "(?:id|i would) like that",
+)
+_AROUND_YES = choice(
+    "and",
+    "then",
+    "now",
+    "just",
+    "for me",
+    "ok",
+    "okay",
+    "alright",
+    "all right",
+    "fine",
+    "good",
+    "great",
+    "perfect",
+    "it is",
+    "oh",
+    "dear",
+    "maam",
+    "sir",
+    "go",
+    "obviously",
+    "why not",
+    "no problem",
+    "im back",
+    "that works",
+    "i (?:suppose|guess)(?: so)?",
+    "thats (?:all|it|everything|fine|good|great|ok|okay|alright|perfect)",
+    "a lot",
+    "for (?:your|the) help",
+    "(?:good ?)?bye",
+    "have a (?:good|nice|great|lovely) (?:day|one|evening|night)",
+    POLITE,
+)
+_agrees = spoken_only(choice(_CLEAR_YES, _FILE_IT, _WEAK_YES), _AROUND_YES)
+_agrees_because = spoken_only(choice(_CLEAR_YES, _FILE_IT), choice(_WEAK_YES, _AROUND_YES, _REASON))
 # "No, well, actually yes" is a yes. "No, yes" stays unclear.
 _NO_BUT_YES = re.compile(
     rf"^(?:no|nope|nah) (?:(?:well|wait|oh|sorry|i mean|hold on|actually) )+(?={_CLEAR_YES}\b)"
@@ -264,10 +289,18 @@ _NO_BUT_YES = re.compile(
 def is_yes(text):
     """ "Actually, make it" and "sorry, please" are corrections that were cut off."""
     text = _NO_BUT_YES.sub("", text)
-    if not _agrees(text):
+    if not (_agrees(text) or _agrees_because(text)):
         return False
     halting = re.search(r"\b(?:actually|wait|sorry)\b", text)
     return not halting or bool(re.search(rf"\b{_CLEAR_YES}\b", text))
+
+
+_ASKS_TO_FILE = re.compile(rf"(?<!not )(?<!dont )(?<!never )(?<!without )\b{_FILE}$")
+
+
+def asks_to_file(text):
+    """ "I have to go, but file it" ends with the request."""
+    return bool(_ASKS_TO_FILE.search(text))
 
 
 # "Okay" also means "I heard you", so it only answers a question that was just asked.
@@ -332,27 +365,50 @@ is_no = spoken_only(choice(_STOP, _NO), choice("i do", _REFUSING))
 # A refusal with a reason behind it: "don't file it, I'll come in person".
 REFUSAL = re.compile(
     LEAD + r"(?:(?:no|nope|nah|please|just|sorry|you know what) )*"
-    r"(?:(?:dont|do not) (?:file|submit|log|send|bother)|(?:theres |there is )?no need|cancel|forget (?:it|that|about)|never ?mind|"
+    r"(?:(?:dont|do not) (?:file|submit|log|send|bother)|"
+    r"(?:theres |there is )?no need(?=$| (?:to (?:file|submit|log|send|make|do|report)|for (?:it|this|that|an? report|the report)|"
+    r"thanks|thank you|any ?more|now|sorry)\b)|cancel|forget (?:it|that|about)|never ?mind|"
     r"leave it|i(?:ve| have)? changed my mind|ill (?:come|go|call back|check))\b"
 )
 PERSON = (
     "child|children|son|daughter|kid|kids|baby|toddler|boy|girl|husband|wife|mother|mom|mum|father|dad|"
     "brother|sister|grandmother|grandfather|grandma|grandpa|grandson|granddaughter|friend"
 )
+_GONE = r"(?: (?:was|is|were|are|had|has|have|been|went|to|be|just|also|all))* (?:missing|gone|stolen|lost|open|empty)\b"
+_NOW = (
+    r"(?=$| (?:now|here|there|at home|at work|in (?:his|her|the|their) \w+|all along|already|after all|again|safe|so|and|"
+    r"but|sorry|thanks|thank|never|no|bye|goodbye|he|she|i|we|please|with (?:him|her|them))\b)"
+)
 _BACK = re.compile(
-    r"\b(?:i|ive|we|weve)(?: just| have| already| actually)* found (?:it|them|my \w+)\b(?! (?:missing|gone|stolen)\b)|"
-    r"^(?:(?:oh|wait|actually|no|never|mind|ok|okay|sorry|hang|hold|on|just) )*found (?:it|them)\b|"
+    rf"\b(?:i|ive|we|weve)(?: just| have| already| actually)* found (?:it|them|(?:my|our) \w+)\b(?!{_GONE})|"
+    rf"^(?:(?:oh|wait|actually|no|never|mind|ok|okay|sorry|hang|hold|on|just) )*found (?:it|them)\b(?!{_GONE})|"
     r"\b(?:it|they) (?:just )?turned up\b|"
-    rf"\b(?:he|she|{PERSON}) (?:actually |already |just )?(?:has|got|found) (?:it|them)\b|"
-    r"\b(?:its|it is|theyre|they are) (?:still |just |actually )?(?:right here|here in my)\b"
+    # "My wife got it for me" and "my sister has it too" tell nothing of the kind.
+    rf"\b(?:he|she|hes|shes|{PERSON}) (?:actually |already |just |has |had )*(?:has|got|found) (?:it|them)\b{_NOW}|"
+    # "There's a sticker, it's right here on the front" is about the sticker.
+    r"^(?:(?:oh|wait|actually|no|never|mind|ok|okay|sorry|hang|hold|on|just|look) )*(?:its|it is|theyre|they are) "
+    r"(?:still |just |actually )?(?:right here|here in my \w+)(?=$| (?:all along|sorry|now|in my|with me|thanks|thank|bye|goodbye)\b)"
+)
+_DOUBT = re.compile(
+    r"\b(?:dont|doesnt|didnt|not|never|hope|hoping|wish|if|maybe|perhaps|whether|nobody|no one)\b(?! mind\b)"
+)
+# "I found my bag, but my wallet is missing": something else is gone.
+_ALSO_GONE = re.compile(
+    r"\b(?:lost|left|forgot|dropped) (?:my|our|his|her|their|the)\b|"
+    r"\b(?:my|our|his|her|their|the) \w+(?: (?:is|are|was|were|has|have|been|just|still|also))* (?:gone|missing|stolen|lost)\b"
 )
 
 
-def got_it_back(text):
+def got_it_back(text, item=""):
     """The lost thing has turned up, and nothing else is lost in the same sentence."""
-    back = _BACK.search(text)
+    if item:
+        text = re.sub(rf"\b(?:my|the|that) (?:{COLOR} )?{re.escape(item)}\b", "it", text)
+    if not (back := _BACK.search(text)):
+        return False
+    before, after = text[: back.start()], text[back.end() :]
     asks = other_question(text) or re.match(r"(?:has|have|did|does|is|was)\b", text)
-    return bool(back) and not OWN_LOSS.search(text, back.end()) and not asks
+    lost = OWN_LOSS.search(after) or _ALSO_GONE.search(after)
+    return not (asks or lost or _DOUBT.search(before))
 
 
 # A report that was filed before cannot be withdrawn on this line.
@@ -371,11 +427,13 @@ _ENOUGH = choice(
     "(?:theres |there is )?nothing (?:special|unusual|particular)(?: about it| on it)?",
     "(?:i )?(?:cant|cannot) (?:remember|recall|think of (?:any|anything|one)(?: else)?)",
     "(?:i have |ive |ive got )?no (?:idea|clue)",
-    "nothing(?: else| special| really| more| comes to mind| i can think of)*",
+    "nothing(?: else| special| really| more| comes to mind| i can think of| on it| in it| about it)*",
     "none",
     "no more",
     "(?:i think |i guess )?(?:thats|that is) (?:it|all|everything)(?: i (?:know|remember|have))?",
     "(?:a |do a |the )?manual search",
+    "(?:theres |there is )?no need (?:for (?:an?|any|another|more) (?:details?|descriptions?|features?|marks?)|"
+    "to (?:describe|search|look|check|wait|ask)(?: (?:it|that|more|further|any more))?)",
     "there (?:isnt|arent|is not|are not) (?:any|anything|one|much)(?: else)?",
     "there (?:is|are) (?:nothing|none)(?: else)?",
     "(?:it|i) (?:doesnt|dont) have (?:any|anything|one)",
@@ -455,7 +513,7 @@ _CLOSING = choice(
     "got it",
     "then",
     "cheers",
-    "for now",
+    "for (?:now|today|tonight|the moment)",
     "i (?:have to|have got to|gotta|got to|need to|must) (?:go|run|leave)",
     "thats (?:all|it|everything)(?: i (?:need|needed|wanted|have))?",
     "(?:im|i am) (?:done|finished|all set|all good)",
@@ -471,8 +529,10 @@ _CLOSING = choice(
 )
 # "Okay, I will come tomorrow, bye bye" and "I have to go, my train is here".
 LEAVING = re.compile(
-    r"\b(?:good ?)?bye\b|\b(?:i|ive|we) (?:(?:really|just|do) )*(?:have to|have got to|got to|gotta|need to|must) "
-    r"(?:go|run|leave|hang up)\b(?! to\b)"
+    r"\b(?:good ?)?bye\b|(?<!do )(?<!did )(?<!will )(?<!should )\b(?:i|ive|we) (?:(?:really|just|do) )*"
+    r"(?:have to|have got to|got to|gotta|need to|must) "
+    r"(?:(?:go|hang up)\b(?! (?:to|there|in person)\b)|run\b(?! (?:to|an?)\b)|"
+    r"leave\b(?! (?:to|an?|it|this|my (?:name|number|report|message|details|address))\b))"
 )
 _READ_ALOUD = re.compile(
     r"\b(?:says?|saying|reads?|reading|written|printed|writing|words?|letters?|stickers?|label)\b"
@@ -517,7 +577,7 @@ _WAS = r"(?:is|are|was|were|went|got|has|have|had|been|must|might|may|could|just
 WENT = re.compile(
     rf"\b(?:{_WAS} )+(?:gone|missing|stolen|lost|forgotten|nowhere|left|not (?:there|here|with me)|"
     r"fell|fallen|slipped|disappeared|vanished)\b|"
-    r"\b(?:fell|slipped|disappeared|vanished)\b"
+    r"\b(?:fell|slipped|disappeared|vanished)\b|\bgone(?=$| (?:on|from|in|at)\b)"
 )
 OWN_LOSS = re.compile(
     r"\b(?:i|we|ive|weve) (?:(?:also|just|have|had|must|may|might|accidentally|probably|actually|really|think|i) )*"
@@ -550,7 +610,22 @@ def about_person(text):
     return bool(_ABOUT_PERSON.search(text))
 
 
+HOW_TO_CHECK = re.compile(
+    r"\bhow (?:do |can |will |would |could )?(?:i|we) (?:can |do |will |could )?(?:check|follow|track)\b|"
+    r"\bwhat(?:s| is) (?:the|my|this|that) (?:reference|number|code)(?: number)? for\b"
+)
 ASIDES = [
+    (
+        re.compile(
+            r"\b(?:do|are|will) (?:you|they)(?: \w+)? (?:record|recording)\b|\bam i (?:being )?recorded\b|"
+            r"\b(?:is|are|will|does|do) (?:this|the|it|my|our|these)(?: (?:calls?|line|conversations?))?(?: \w+)? (?:recorded|record)\b"
+        ),
+        "Lostline keeps no audio and no transcript, only the report you file.",
+    ),
+    (
+        re.compile(r"\bdo (?:i|we) (?:have|need) to (?:go|come|visit|be there|show up)\b"),
+        "Check your reference here first. The status tells you when to come to the desk.",
+    ),
     (
         re.compile(
             r"\b(?:can|could|may) (?:someone|somebody|anyone|(?:my|a|another) \w+)(?: else)? (?:pick|collect|get|fetch|come)\b"
@@ -559,7 +634,8 @@ ASIDES = [
     ),
     (
         re.compile(
-            r"\b(?:will|would|can|could) (?:you|they|someone|somebody|anyone|staff) (?:call|phone|ring|text|email|contact|notify) (?:me|us)\b"
+            r"\b(?:will|would|can|could) (?:you|they|someone|somebody|anyone|staff) (?:call|phone|ring|text|email|contact|notify) (?:me|us)\b|"
+            r"\b(?:you|they|someone|somebody|staff) (?:will|would|can) (?:call|phone|ring|text|email|contact|notify) (?:me|us)\b"
         ),
         "Nobody will call you. You can check your reference here whenever you like.",
     ),
@@ -570,7 +646,7 @@ ASIDES = [
         "No, I don’t take personal details. The reference is all you need.",
     ),
     (
-        re.compile(r"\bhow (?:do|can|will|would) (?:i|we) (?:check|follow|track)\b"),
+        HOW_TO_CHECK,
         "Say your eight digits here at any time, and I’ll read you the status.",
     ),
     (
@@ -636,14 +712,14 @@ ASIDES = [
     (
         re.compile(
             r"\bwhere (?:are you|is (?:the|your)|do i|can i|should i|will i)\b|\bwhat (?:is|are) (?:the|your) (?:address|hours|opening hours|location)\b|"
-            r"\bwhat time (?:do|are) (?:you|they)\b|\bare (?:you|they) open\b|\bwhen(?:s| is| does| do| will) .*\bopen\b|"
+            r"\bwhat time (?:do|does|are|is) (?:you|they|the \w+)\b|\bare (?:you|they) open\b|\bwhen(?:s| is| does| do| will) .*\bopen\b|"
             r"\bopening (?:hours|times)\b"
         ),
         "Lostline is a prototype with a fictional transit desk, so I have no address or opening hours to give.",
     ),
     (
         re.compile(
-            r"\bwhat (?:can|do) (?:you|i) (?:do|say)\b|\bhow does (?:this|it) work\b|\bwhat is (?:this|lostline)\b|\bis this (?:lostline|the lost and found)\b|"
+            r"\bwhat (?:can|do) (?:you|i) (?:do|say)\b|\bhow does (?:this|it) work\b|\bwhat is (?:this|lostline)\b|\bis (?:this|it|that) (?:lostline|the desk|desk)\b|"
             r"^(?:please )?help(?: me)?(?: please)?$"
         ),
         "I can file a report for a lost item, or check an eight-digit reference.",
@@ -664,7 +740,7 @@ ASIDES = [
     ),
 ]
 FOUND = re.compile(
-    r"\b(?:i|we|ive|weve)(?: just| also| have)* (?:found|picked up) (?!out\b|my\b|it\b|them\b)|"
+    r"\b(?:i|we|ive|weve)(?: just| also| have)* (?:found|picked up) (?!(?:that )?(?:out|my|our|it|them)\b)|"
     r"\b(?:someone|somebody)(?: else)?(?: has| have)? (?:left|forgot|lost|dropped)\b|"
     r"\b(?:hand|turn|give|bring) (?:(?:it|this|that|them|(?:an?|the) \w+) )?(?:in|back)\b|"
     r"\b(?:an?|the) \w+ (?:that )?i (?:just )?found\b|\b(?:isnt|not|is not) mine\b"
@@ -700,7 +776,7 @@ def side_answer(text):
 
 _HANDS_IN = re.compile(
     r"\b(?:i|we|ive|weve)(?: just| also| have)* (?:found|picked up) (?:an?|one|the|some|this)\b|"
-    r"\b(?:an?|the|this|some) (?:\w+ ){1,3}(?:i|we) (?:just )?found\b|"
+    r"\b(?:an?|the|this|some) (?!(?:\w+ ){0,2}(?:number|website|site|page|link|app|address)\b)(?:\w+ ){1,3}(?:i|we) (?:just )?found\b|"
     r"\b(?:i|we) (?:hand|turn|bring|give)(?: \w+){0,3} in\b(?! my\b)|"
     r"\b(?:i|ive) (?:have|got|took|picked up) (?:someones|somebodys|(?:someone|somebody) elses)\b"
 )
@@ -829,11 +905,16 @@ def reference_request(text):
     return text[match.end() :].strip() if match else None
 
 
+# "My name is painted on it" tells no name.
 _MY_NAME = re.compile(
-    r"\bmy (?:full |first |last )?name is (?!(?:on|in|inside|at|under|also|there|written|engraved|printed|sewn|stitched|"
-    r"embroidered|marked|carved|scratched)\b)|\b(?:im|i am) called\b"
+    r"\bmy (?:full |first |last )?name(?:s| is) (?!(?:(?:still|just|only|also|even|clearly|actually|not) )*"
+    r"(?:on|in|inside|at|under|there|visible|missing|faded|written|handwritten|engraved|printed|painted|sewn|stitched|"
+    r"embroidered|embossed|stamped|etched|marked|carved|scratched|scribbled|drawn|labell?ed|taped|glued)\b)|"
+    r"\b(?:im|i am) called\b"
 )
-_MAIL = re.compile(r"\b\w+ at \w+(?: \w+)? dot \w+\b|\bdot (?:com|org|net)\b")
+_MAIL = re.compile(
+    r"\b\w+ at \w+(?: \w+)? dot \w+\b|\b(?:e ?mail|gmail|yahoo|hotmail|outlook)\b.*\bdot (?:com|org|net)\b"
+)
 
 
 def is_personal(text, named=True):
@@ -843,6 +924,15 @@ def is_personal(text, named=True):
         run = run + (len(word) if word.isdigit() else 1) if word.isdigit() or word in _DIGIT else 0
         longest = max(longest, run)
     return longest >= 6 or bool(_MAIL.search(text) or named and _MY_NAME.search(text))
+
+
+def without_names(raw):
+    """The caller's words without the clause that tells their name."""
+    said = clauses(raw)
+    kept = [(at, words) for at, words in said if not _MY_NAME.search(words)]
+    if len(kept) == len(said):
+        return raw
+    return ", ".join(words_between(raw, at, at + len(words)) for at, words in kept)
 
 
 # --- lines and buses ----------------------------------------------------------------------
@@ -1033,6 +1123,33 @@ def color_of(text, start, end, noun):
         )
         colors = [COLORS[c] for c in after.group("c", "d") if c] if after else []
     return " and ".join(colors)
+
+
+_BARE_HAS = re.compile(
+    rf"\b(?P<who>\w+ )?(?:has|got) (?=(?:an?|my|the|some|two|three|{COLOR}|\w+s)\b)"
+)
+
+
+def described_from(part, start, pieces):
+    """Where a description without "it" begins: "on Line 3, has an engraving inside"."""
+    at = 0
+    for piece in pieces:
+        at = part.find(piece, at)
+        if at >= start and (
+            m := re.match(
+                r"(?:and )?(?:has|got) (?=\w)(?!(?:off|on|out|in|up|to|home|there|it|lost|stolen)\b)",
+                piece,
+            )
+        ):
+            return at + m.end()
+        at += len(piece)
+    for m in _BARE_HAS.finditer(part, start):
+        who = (m["who"] or "").strip()
+        if m[0].endswith("has ") and not re.fullmatch(
+            rf"i|we|he|she|it|they|you|who|{PERSON}", who
+        ):
+            return m.end()
+    return None
 
 
 _MATERIAL = (

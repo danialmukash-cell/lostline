@@ -108,8 +108,13 @@ test("a lost connection leaves the receipt on the page", () => {
     const shown = page.nodes.choices.textContent;
     assert.match(shown, /2562 3406/, question);
     assert.match(shown, /New report/, question);
-    if (question) assert.match(page.nodes.hint.textContent, /Connection closed/);
+    assert.match(page.nodes.hint.textContent, /Connection closed/, question);
   }
+  const page = openPage();
+  page.answer({ phase: "item", message: "Hello." });
+  page.answer({ ...filed, ended: true });
+  page.socket.close();
+  assert.doesNotMatch(page.nodes.hint?.textContent ?? "", /Connection closed/);
 });
 
 test("the button for a second item names it, so a pending correction cannot take its place", () => {
@@ -119,6 +124,20 @@ test("the button for a second item names it, so a pending correction cannot take
   const buttons = page.nodes.choices.children.at(-1).children;
   buttons.find((b) => /Report your umbrella/.test(b.textContent)).onclick();
   assert.deepStrictEqual(page.socket.sent, ["My umbrella"]);
+});
+
+test("a corrected report goes through the running call", () => {
+  const page = openPage();
+  page.answer({ phase: "item", message: "Hello." });
+  const press = (text) => {
+    const buttons = page.nodes.choices.children.at(-1).children;
+    buttons.find((b) => b.textContent.includes(text)).onclick();
+  };
+  page.answer({ ...filed, correction: true });
+  press("File a corrected one");
+  assert.deepStrictEqual(page.socket.sent, ["New report"]);
+  page.answer(filed);
+  assert.doesNotMatch(page.nodes.choices.textContent, /corrected/);
 });
 
 test("a connection lost before filing offers to reconnect", () => {
