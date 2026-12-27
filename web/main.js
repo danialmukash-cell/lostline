@@ -273,11 +273,16 @@ function connect(autoVoice = false) {
   };
   sock.onclose = () => {
     if (ws !== sock) return;
+    const unanswered = waiting;
     clearTimeout(timeout);
     waiting = false;
     endVoice();
     enable();
-    if (!finished()) {
+    if (finished()) {
+      if (!unanswered) return;
+      choices(state);
+      notice("Connection closed. Your report stays filed.");
+    } else {
       notice("Connection closed. Start over to reconnect.");
       $("choices").replaceChildren(
         button("Reconnect", reset, "secondary", "refresh"),

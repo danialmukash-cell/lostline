@@ -246,6 +246,21 @@ class Keys(PhoneLine):
 
         self.play(script, key_pause=0.2)
 
+    def test_the_hint_waits_while_the_caller_says_the_rest(self):
+        code = self.filed()
+
+        async def script(line):
+            await line.keys(code[:4])
+            for _ in range(5):
+                line.frame(type="prompt", voicePrompt="and then", last=False)
+                await asyncio.sleep(0.1)
+            self.assertEqual(line.heard, [])
+            line.speak(" ".join(code[4:]))
+            await line.until(lambda: line.heard)
+            self.assertEqual(line.heard, [STATUS["pending"]])
+
+        self.play(script, key_pause=0.2)
+
     def test_slow_keys_after_the_hint_complete_the_reference(self):
         code = self.filed()
 

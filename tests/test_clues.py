@@ -1,9 +1,9 @@
 """How well a caller's own words find the right item.
 
-clues.json holds 264 true clues and 268 clues about something else, in two sets. Their authors
-saw only the inventory. On the first run the matcher found 148 of 150 and 111 of 120 owners, and
-gave a lead to 10 of 150 and 9 of 120 others. The rules were improved with these sets afterwards,
-so the rates below guard against a step back and do not predict new callers."""
+clues.json holds 373 true clues and 377 clues about something else, in three sets. Their authors
+saw only the inventory. On the first run the matcher found 148 of 150, 111 of 120 and 117 of 120
+owners, and gave a lead to 10 of 150, 9 of 120 and 3 of 120 others. The rules were improved with
+these sets afterwards, so the rates below guard against a step back and do not predict new callers."""
 
 import json
 import unittest
@@ -24,7 +24,7 @@ class Rates(unittest.TestCase):
     def test_owners_are_matched_and_never_with_a_wrong_item(self):
         found = [(code, lead(code, clue)) for code, x in CLUES.items() for clue in x["true"]]
         self.assertEqual([pair for pair in found if pair[1] not in (pair[0], None)], [])
-        self.assertGreaterEqual(sum(a == b for a, b in found), 255)
+        self.assertGreaterEqual(sum(a == b for a, b in found), 363)
 
     def test_other_descriptions_rarely_give_a_lead(self):
         wrong = [clue for code, x in CLUES.items() for clue in x["other"] if lead(code, clue)]

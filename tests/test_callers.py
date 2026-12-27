@@ -1,4 +1,4 @@
-"""The second round: mistakes that new test callers and a reviewer found after the first fixes."""
+"""Mistakes that new test callers and a reviewer found after the first fixes, in two rounds."""
 
 import time
 
@@ -76,7 +76,7 @@ class MarkColors(Conversation):
             with self.subTest(line):
                 call = self.talk(f"I lost {first}.", line)
                 self.assertEqual((call.item, call.color), (item, ""))
-                self.assertEqual(call.notes, line)
+                self.assertEqual(call.clue, line)
                 self.assertIn(QUESTION, call.replies[-1])
 
     def test_contents_at_the_route_question(self):
@@ -362,7 +362,7 @@ class AfterStatus(Conversation):
             with self.subTest(lines):
                 call = self.talk(code, *lines)
                 self.assertFalse(call.ended)
-                self.assertIn("lose", call.replies[-1])
+                self.assertRegex(call.replies[-1], "did you lose|Which line")
         self.assertTrue(self.talk(code, "okay", "no").ended)
 
 
@@ -387,7 +387,7 @@ class Speed(Conversation):
             "a library card, the zipper has some paint on it from art class and the bottom is worn"
         )
         for line in [" ".join("bcdefghjklmnpqrstvwxyz" * 9)[:399], story]:
-            FINDER.forget()
+            FINDER.known = {}
             call = self.talk("I left my backpack on Line 2.")
             started = time.perf_counter()
             call.turn(line)
@@ -436,3 +436,377 @@ class NoLead(Conversation):
         ]:
             with self.subTest(clue):
                 self.assertEqual(self.talk(f"I lost {first}.", clue).lead, lead)
+
+
+class ThirdRound(Conversation):
+    def test_a_yes_with_a_reason_files(self):
+        for line in [
+            "Yes please, I can't get about without it.",
+            "Yes, please, it is very important for me.",
+            "Yes I want",
+            "Yes, just file the thing",
+            "Yes, if it's no trouble",
+            "Yes please, please find it",
+            "Yes please, I need it back",
+            "Yes, please hurry",
+            "Yes, I'm sure",
+            "Yes please love",
+            "Yes please, as soon as possible",
+            "No... well actually yes, go on, file it",
+            "ya",
+            "proceed",
+            "affirmative",
+        ]:
+            with self.subTest(line):
+                self.assertEqual(self.talk("I lost my hat on Bus 6", line).filed, 1)
+
+    def test_a_yes_with_something_else_does_not_file(self):
+        for line in [
+            "yes, but not today",
+            "yes, later maybe",
+            "yes, what happens then",
+            "yes, wait a second",
+            "yes it's red",
+            "yes, Line 2",
+            "yes, but it was a scarf",
+            "yes, my gloves",
+            "yes, I already filed one",
+            "yes, I have a question",
+            "yes, that is wrong",
+            "yes, cancel it",
+            "yes, let me ask my wife first",
+            "yes, I did not say Bus 6",
+            "yes, no",
+        ]:
+            with self.subTest(line):
+                self.assertEqual(self.talk("I lost my hat on Bus 6", line).filed, 0)
+
+    def test_a_word_that_is_no_mark_is_not_kept(self):
+        for line in [
+            "skip",
+            "none",
+            "next",
+            "pass",
+            "Anna Petrova",
+            "anna at mail dot com",
+            "hurry up",
+        ]:
+            with self.subTest(line):
+                call = self.talk("I lost my hat on Line 1", line)
+                self.assertEqual((call.notes, call.stage), ("", "confirm"))
+                self.assertIn(call.turn("yes")[:5], "Filed")
+        for line in ["negative", "decline", "never"]:
+            with self.subTest(line):
+                self.assertEqual(self.talk("I lost my hat on Line 1", line).stage, "cancelled")
+
+    def test_personal_details_are_refused(self):
+        for lines in [
+            ["my name is Anna Petrova"],
+            ["yes", "Can you add my phone number, 555 123 4567?", "new report"],
+            ["yes", "Please add that it is john@example.com", "yes"],
+            ["yes", "I also lost my scarf, it has my number 555 123 4567 on it"],
+        ]:
+            with self.subTest(lines):
+                call = self.talk("I lost my hat on Line 1", *lines)
+                self.assertIn("leave out personal details", " ".join(call.replies))
+                self.assertNotRegex(call.notes, "555|john|Anna")
+        call = self.talk("I lost my hat on Line 1", "my name is written inside")
+        self.assertEqual(call.notes, "my name is written inside")
+
+    def test_cancelling_and_leaving_in_one_breath(self):
+        for line in [
+            "I found it, bye",
+            "cancel please, bye",
+            "don't file it, bye",
+            "I found it, I have to go now",
+            "No need to file anything, bye",
+        ]:
+            with self.subTest(line):
+                call = self.talk("I lost my hat on Line 1", line)
+                self.assertTrue(call.ended)
+                call.turn("okay")
+                self.assertEqual(call.filed, 0)
+        call = self.talk("Hi I lost my keys", "Oh hang on, I found them", "Sorry, never mind. Bye!")
+        self.assertEqual((call.ended, call.notes), (True, ""))
+
+    def test_the_item_is_back(self):
+        for line in [
+            "Actually, wait, my wife just told me she has it",
+            "Oh wait, my son has it",
+            "Oh, it's right here in my car",
+            "found it",
+        ]:
+            with self.subTest(line):
+                call = self.talk("I lost my scarf on bus 12", line)
+                self.assertEqual(call.stage, "cancelled")
+                self.assertIn("Glad", call.replies[-1])
+        call = self.talk("I lost my hat on Line 1", "yes", "I found my hat, thank you")
+        self.assertEqual((call.stage, call.filed), ("done", 1))
+        self.assertIn("Glad", call.replies[-1])
+        call = self.talk("I found my umbrella at home so I want to cancel my report")
+        self.assertEqual(call.item, "")
+        self.assertIn("transit desk", call.replies[-1])
+
+    def test_a_second_item_without_my(self):
+        for line, waiting in [
+            ("and a purple scarf", "scarf"),
+            ("yes, and a hat", "hat"),
+            ("and gloves", "gloves"),
+            ("and a brown wallet", "wallet"),
+        ]:
+            for first in ["I lost my black umbrella on Line 2", "I lost my black umbrella"]:
+                with self.subTest(line, first=first):
+                    call = self.talk(first, line)
+                    self.assertEqual((call.label, call.waiting), ("black umbrella", [waiting]))
+
+    def test_two_items_on_two_routes(self):
+        call = self.talk("I lost my grey hat on Line 1 and an umbrella on bus 12")
+        self.assertEqual((call.label, call.route), ("gray hat", "Line 1"))
+        self.assertIn("One item per report", call.replies[-1])
+        call.turn("yes")
+        call.turn("new report")
+        self.assertEqual((call.item, call.route), ("umbrella", "Bus 12"))
+
+    def test_a_mark_and_a_second_item_in_one_sentence(self):
+        call = self.talk(BAG, "It has a green dinosaur on the zipper, and I also lost my umbrella.")
+        self.assertEqual((call.lead, call.waiting), ("B-024", ["umbrella"]))
+
+    def test_an_answer_about_something_attached_is_a_detail(self):
+        for line in ["Yes, a small toy.", "Yes, a key.", "Yeah, a little teddy bear."]:
+            with self.subTest(line):
+                call = self.talk(BAG, line)
+                self.assertEqual((call.waiting, call.notes), ([], line))
+
+    def test_a_bag_of_no_special_kind(self):
+        for lines, label, words in [
+            (
+                [
+                    "My bag stay in bus number thirty eight.",
+                    "Color is yellow. Inside is book and lunch box.",
+                ],
+                "yellow bag",
+                "book and lunch box",
+            ),
+            (["I left my bag on Line 2", "There's a wallet and a phone inside"], "bag", "wallet"),
+            (
+                [
+                    "I left my bag on the train, Line 2, the white one",
+                    "It's canvas with a print of a whale",
+                ],
+                "white bag",
+                "whale",
+            ),
+            (["I left my bag on Line 2", "It's a small black one with a zip"], "black bag", "zip"),
+            (["I left my bag on Line 2", "I don't know"], "bag", ""),
+        ]:
+            with self.subTest(lines):
+                call = self.talk(*lines)
+                self.assertEqual((call.label, call.waiting), (label, []))
+                self.assertIn(words, call.notes)
+        self.assertEqual(self.talk("I left my bag on Line 2", "A backpack").item, "backpack")
+
+    def test_a_color_does_not_swallow_the_mark(self):
+        for lines, label, words in [
+            (
+                ["my stroller on Line 2", "It's grey, and the hood has elephants printed on it."],
+                "gray",
+                "elephants",
+            ),
+            (["my thermos on Line 2", "Blue. Dent on the lid."], "blue", "Dent on the lid"),
+            (
+                [
+                    "my thermos on Line 2",
+                    "It's silver, covered in stickers, and there's a dent on it",
+                ],
+                "silver",
+                "stickers",
+            ),
+            (["my wallet on bus 38. It's a brown leather one."], "brown", "leather"),
+            (["my phone on Line 2, a white iPhone with a cracked screen"], "white", "iPhone"),
+            (["my big striped umbrella on Line 3"], "", "big striped"),
+        ]:
+            with self.subTest(lines):
+                call = self.talk("I left " + lines[0], *lines[1:])
+                self.assertEqual(call.color, label)
+                self.assertIn(words, call.notes)
+        call = self.talk(
+            "I left my backpack on Line 2",
+            "It's orange, and the zip has a little green dinosaur on it.",
+        )
+        self.assertEqual(call.lead, "B-024")
+
+    def test_staff_read_the_word_of_the_caller(self):
+        for word in ["diary", "sunglasses", "AirPods", "thermos"]:
+            with self.subTest(word):
+                call = self.talk(f"I left my {word} on Line 1.")
+                self.assertIn(word.lower(), call.notes.lower())
+        self.assertEqual(self.talk("I left my backpack on Line 4.").notes, "")
+
+    def test_only_a_real_change_starts_a_corrected_report(self):
+        for remark in [
+            "Okay, I have it.",
+            "I don't have a pen.",
+            "I'll come with my ID.",
+            "please cancel it",
+        ]:
+            with self.subTest(remark):
+                call = self.talk(BAG, DINO, "Yes.", remark, "Okay.", "Okay.", "okay thanks")
+                self.assertEqual((call.filed, call.stage), (1, "done"))
+
+    def test_the_named_report_is_corrected(self):
+        call = self.talk(BAG, DINO, "Yes.", "The backpack was red, not orange.", "new report")
+        self.assertEqual((call.label, call.route), ("red backpack", "Line 2"))
+        self.assertIn("dinosaur", call.notes)
+        call = self.talk(BAG, DINO, "Yes.")
+        first = call.code
+        for line in [
+            "I also lost my scarf on Line 1.",
+            "yes",
+            "Actually, the backpack was red.",
+            "new report",
+        ]:
+            call.turn(line)
+        self.assertEqual((call.label, call.route, call.corrects), ("red backpack", "Line 2", first))
+
+    def test_a_question_in_between_keeps_the_correction(self):
+        call = self.talk(
+            BAG, DINO, "Yes.", "It was a red one.", "How long will it take?", "new report"
+        )
+        self.assertEqual(call.label, "red backpack")
+
+    def test_questions_after_filing(self):
+        for line in [
+            "Can someone else pick them up for me?",
+            "What if somebody took it?",
+            "Will you call me?",
+        ]:
+            with self.subTest(line):
+                reply = self.talk("I lost my hat on Line 1", "yes", line).replies[-1]
+                self.assertNotIn("Your report is filed.", reply)
+        self.assertTrue(self.talk("I lost my hat on Line 1", "yes", "Thank you, good day").ended)
+
+    def test_after_filing_the_reference_is_said_again(self):
+        for line in [
+            "Could you say that number again, slowly please?",
+            "Could you repeat that slower please?",
+            "what was the first digit?",
+            "is it filed?",
+            "what did you file",
+        ]:
+            with self.subTest(line):
+                call = self.talk("I lost my hat on Line 1", "yes", line)
+                self.assertIn(call.spell(call.code), call.replies[-1])
+                self.assertNotIn("can’t answer", call.replies[-1])
+        for line, answer in [
+            ("what now?", "Desk staff"),
+            ("what else should I do", "Desk staff"),
+            ("how do I check it later", "eight digits"),
+            ("can you text it to me", "write it down"),
+            ("Can you check another one", "eight digits"),
+        ]:
+            with self.subTest(line):
+                self.assertIn(answer, self.talk("I lost my hat on Line 1", "yes", line).replies[-1])
+
+    def test_a_question_about_finders_is_a_new_loss(self):
+        call = self.talk("Can you check if anyone found a set of car keys, Toyota, on bus 12")
+        self.assertEqual((call.item, call.route), ("keys", "Bus 12"))
+
+    def test_opening_a_bag_is_no_question_about_hours(self):
+        reply = self.talk(BAG, "the front pocket sticks a little when you open it").replies[-1]
+        self.assertNotIn("opening hours", reply)
+
+    def test_the_known_route_again(self):
+        self.assertIn("What’s one detail", self.talk(BAG, "I took the 2.").replies[-1])
+        self.assertIn(QUESTION, self.talk(BAG, "Line 2", "Line 2", "Line 2").replies[-1])
+
+    def test_where_it_was_is_kept(self):
+        for line in ["they are in a box", "it was in my bag"]:
+            with self.subTest(line):
+                self.assertEqual(self.talk("I left my shoes on bus 6", line).notes, line)
+
+    def test_a_pause_with_the_answer_behind_it(self):
+        call = self.talk(BAG, "Let me think. A little green dinosaur hangs from the zipper.")
+        self.assertEqual(call.lead, "B-024")
+        call = self.talk("I lost my hat on Line 1", "Wait, let me think, no don't file it.")
+        self.assertEqual(call.stage, "cancelled")
+
+    def test_nothing_special_in_other_words(self):
+        call = self.talk("I lost my silver keys on Line 3.", "no keyring, just the keys")
+        self.assertIn(QUESTION, call.replies[-1])
+        call = self.talk(
+            "I lost my silver keys on Line 3.", "it's silver keys", "they're silver keys"
+        )
+        self.assertIn(QUESTION, call.replies[-1])
+
+    def test_a_place_is_not_a_question(self):
+        for first, line, lead in [
+            (
+                "blue umbrella on Line 1",
+                "so where you hold it there's a beak, it's a duck made out of wood",
+                "U-053",
+            ),
+            ("red suitcase on Bus 7", "where you pull it there's a yellow ribbon", "S-132"),
+            ("blue umbrella on Line 1", "when you hold it the handle is a duck", "U-053"),
+        ]:
+            with self.subTest(line):
+                self.assertEqual(self.talk(f"I lost my {first}.", line).lead, lead)
+        self.assertEqual(self.talk(BAG, "where is the office").notes, "")
+
+    def test_the_color_of_the_item_beside_the_mark(self):
+        for line in [
+            "so it's white and there's a mountain picture stuck on the side",
+            "it has a lilac mountain on it",
+        ]:
+            with self.subTest(line):
+                self.assertEqual(
+                    self.talk("I lost my white water bottle on Bus 12.", line).lead, "T-071"
+                )
+        call = self.talk("I lost my black headphones on Bus 12.", "red tape on the right ear cup")
+        self.assertIsNone(call.lead)
+
+    def test_a_denied_color_of_a_mark_leaves_the_item_alone(self):
+        call = self.talk(BAG, "skip", "it has a red strap, not orange")
+        self.assertEqual(
+            (call.label, call.notes), ("orange backpack", "it has a red strap, not orange")
+        )
+
+    def test_a_wrong_color_with_the_right_one(self):
+        for line in ["the color is wrong, it's black", "The color is wrong. It's black."]:
+            with self.subTest(line):
+                self.assertEqual(self.talk("I lost my gray hat on Line 2", line).label, "black hat")
+
+    def test_finders_in_other_words(self):
+        for line in [
+            "Hello, I have found a black wallet on Line 2",
+            "I have just found a phone on Line 3",
+            "I have a wallet that isn't mine",
+            "can I hand in a wallet I found",
+            "is this where I hand in a wallet",
+            "I have someone's bag",
+        ]:
+            with self.subTest(line):
+                self.assertIn("hand it to the driver", self.talk(line).replies[-1])
+
+    def test_an_earlier_report(self):
+        for line in [
+            "Hi I want to check if my umbrella was found",
+            "Is there any news about my umbrella?",
+        ]:
+            with self.subTest(line):
+                self.assertIn("eight digits", self.talk(line).replies[-1])
+        call = self.talk("I want to cancel my report")
+        self.assertIn("transit desk", call.replies[-1])
+
+    def test_short_forms_are_not_names(self):
+        for line in [
+            "I think my jumper's still on Line 2",
+            "Hiya, I think my sweater's still on Line 2",
+        ]:
+            with self.subTest(line):
+                call = self.talk(line)
+                self.assertRegex(call.item, "^(jumper|sweater)$")
+                self.assertEqual(call.route, "Line 2")
+
+    def test_a_mark_with_bye_in_it(self):
+        call = self.talk(BAG, "A sticker that says bye bye Miami")
+        self.assertIn("bye bye Miami", call.notes)

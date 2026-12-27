@@ -9,7 +9,7 @@ import numpy as np
 import onnxruntime as ort
 from tokenizers import Tokenizer
 
-from .phrases import COLOR, alike, colors_in, norm
+from .phrases import COLOR, alike, colors_in, everyday, norm
 
 HERE = Path(__file__).resolve().parent
 MODEL = HERE.parent / "model"
@@ -256,9 +256,6 @@ class Finder:
         vec = (hidden * mask[:, :, None].astype(np.float32)).sum(axis=1)
         return vec / np.maximum(np.linalg.norm(vec, axis=1, keepdims=True), 1e-9)
 
-    def forget(self):
-        self.known = {}
-
     def vectors(self, phrases):
         """Like embed, but each phrase is computed once. Short ones are not padded to long ones."""
         known = self.known if len(self.known) < 4000 else {}
@@ -279,10 +276,14 @@ class Finder:
 
     def compare(self, clue, record):
         """(what the clue claims, how close it is to a mark, whether it names the feature)."""
+        own = "|".join(alike({record["color"]}))
+        # "It's white and there's a mountain": white is the bottle, not the mountain.
+        itself = re.compile(rf"\b(?:its|it is|it was|theyre|they are) (?:{own})\b(?= and\b|$)")
         kept = [
             words
             for part in claims(clue)
-            if (words := " ".join(self.unlike[record["id"]].sub(" ", part).split()))
+            if (words := itself.sub(" ", self.unlike[record["id"]].sub(" ", everyday(part))))
+            and (words := " ".join(words.split()))
         ]
         text = " ".join(kept)
         words = text.split()

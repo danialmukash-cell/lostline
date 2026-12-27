@@ -1,0 +1,119 @@
+// The page script with a stand-in for the browser. Run with: node --test tests
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+class Node {
+  constructor() {
+    this.children = [];
+    this.classList = { add() {}, remove() {} };
+    this.style = {};
+    this.value = this.text = "";
+  }
+  append(...nodes) {
+    this.children.push(...nodes);
+  }
+  prepend(...nodes) {
+    this.children.unshift(...nodes);
+  }
+  replaceChildren(...nodes) {
+    this.children = nodes;
+  }
+  set textContent(text) {
+    this.text = text;
+    this.children = [];
+  }
+  get textContent() {
+    return [this.text, ...this.children.map((n) => n.textContent)].join(" ");
+  }
+  get firstChild() {
+    return this.children[0];
+  }
+  querySelector() {
+    return (this.inner ||= new Node());
+  }
+  setAttribute() {}
+  focus() {}
+}
+
+function openPage() {
+  const nodes = {},
+    sockets = [];
+  const find = (id) => (nodes[id] ||= new Node());
+  class Socket {
+    static OPEN = 1;
+    readyState = 0;
+    constructor() {
+      sockets.push(this);
+    }
+    send() {}
+    close() {
+      this.readyState = 3;
+      this.onclose();
+    }
+    addEventListener() {}
+  }
+  const page = {
+    document: {
+      getElementById: find,
+      querySelector: find,
+      createElement: () => new Node(),
+      createElementNS: () => new Node(),
+    },
+    location: { protocol: "http:", host: "localhost" },
+    localStorage: { getItem: () => null, setItem() {} },
+    navigator: {},
+    WebSocket: Socket,
+    addEventListener() {},
+    requestAnimationFrame: (f) => f(),
+    setTimeout: () => 0,
+    clearTimeout() {},
+  };
+  page.window = page;
+  vm.createContext(page);
+  for (const file of ["privacy.js", "main.js"])
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "../web", file), "utf8"), page);
+  const answer = (state) => {
+    sockets[0].readyState = 1;
+    const empty = { item: "", route: "", code: "", next: "", ended: false };
+    sockets[0].onmessage({ data: JSON.stringify({ ...empty, ...state }) });
+  };
+  const type = (text) => {
+    nodes.message.value = text;
+    nodes.composer.onsubmit({ preventDefault() {} });
+  };
+  return { nodes, socket: sockets[0], answer, type };
+}
+
+const filed = {
+  phase: "done",
+  message: "Filed for staff review.",
+  item: "orange backpack",
+  route: "Line 2",
+  code: "25623406",
+};
+
+test("a lost connection leaves the receipt on the page", () => {
+  for (const question of ["", "How long will it take?"]) {
+    const page = openPage();
+    page.answer({ phase: "item", message: "Hello." });
+    page.answer(filed);
+    if (question) page.type(question);
+    page.socket.close();
+    const shown = page.nodes.choices.textContent;
+    assert.match(shown, /2562 3406/, question);
+    assert.match(shown, /New report/, question);
+    if (question) assert.match(page.nodes.hint.textContent, /Connection closed/);
+  }
+});
+
+test("a connection lost before filing offers to reconnect", () => {
+  const page = openPage();
+  page.answer({ phase: "confirm", message: "Should I file it?", item: "hat" });
+  page.type("yes");
+  page.socket.close();
+  assert.match(page.nodes.choices.textContent, /Reconnect/);
+  assert.match(page.nodes.hint.textContent, /Connection closed/);
+});

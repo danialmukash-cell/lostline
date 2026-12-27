@@ -191,7 +191,8 @@ class PhoneCall:
             return self.quiet_since + self.timing.cut
         silence = self.quiet_since + self.timing.silence
         if self.call.keys and not self.hinted:
-            return min(silence, self.last_key + self.key_pause)
+            # The caller may be saying the remaining digits right now.
+            return min(silence, max(self.last_key, self.speaking) + self.key_pause)
         return silence
 
     @property

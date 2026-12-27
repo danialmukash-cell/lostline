@@ -314,7 +314,6 @@ class AfterFiling(Conversation):
     def test_a_filed_report_is_not_said_to_change(self):
         for phrase in [
             "Wait, I said Line 1 but it was Line 3, can you change it?",
-            "cancel the report",
             "oh and it's brown",
             "It also has a red ribbon on the handle.",
             "I forgot to mention there is a laptop inside.",
@@ -325,6 +324,9 @@ class AfterFiling(Conversation):
                 self.assertIn("new report", call.replies[-1])
                 self.assertEqual(call.stage, "done")
                 self.assertEqual(len(self.rows(call)), 1)
+        call = self.talk(BAG, DINO, "Yes.", "cancel the report")
+        self.assertIn("can’t withdraw", call.replies[-1])
+        self.assertEqual((call.stage, len(self.rows(call))), ("done", 1))
 
     def test_other_words_after_filing(self):
         call = self.talk(BAG, DINO, "Yes.", "can you text it to me")
