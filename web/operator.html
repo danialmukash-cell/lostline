@@ -24,6 +24,11 @@
         </div>
         <button class="secondary" id="refresh" type="button">Refresh</button>
       </div>
+      <form id="search" role="search">
+        <label for="reference">Find by reference</label>
+        <input id="reference" inputmode="numeric" autocomplete="off" maxlength="20" placeholder="8 digits" />
+        <button class="secondary">Find</button>
+      </form>
       <div class="queue-tabs" role="group" aria-label="Filter by report status">
         <button type="button" data-status="pending" aria-pressed="true">Pending</button>
         <button type="button" data-status="desk" aria-pressed="false">At desk</button>
@@ -32,7 +37,6 @@
       </div>
       <p class="queue-notice" id="queue-notice" role="status">Loading reports…</p>
       <div id="queue" aria-label="Reports"></div>
-      <footer>Latest 100 reports</footer>
     </main>
   </body>
 </html>

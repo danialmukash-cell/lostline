@@ -51,13 +51,19 @@ class Reports:
             row = conn.execute("SELECT status FROM reports WHERE code=?", (code,)).fetchone()
             return row[0] if row else None
 
-    def recent(self, limit=None):
-        sql = """SELECT code,created,source,item,route,clue,lead,status
-                 FROM reports ORDER BY created DESC, rowid DESC"""
+    def recent(self, limit=None, status=None, code=None):
+        """(reports, how many there are in all), newest first."""
+        chosen = {"status": status, "code": code}
+        params = [value for value in chosen.values() if value is not None]
+        where = " AND ".join(f"{key}=?" for key, value in chosen.items() if value is not None)
+        source = "FROM reports" + (f" WHERE {where}" if where else "")
+        sql = f"""SELECT code,created,source,item,route,clue,lead,status
+                  {source} ORDER BY created DESC, rowid DESC LIMIT ?"""
         with closing(sqlite3.connect(self.path)) as conn:
             conn.row_factory = sqlite3.Row
-            rows = conn.execute(sql) if limit is None else conn.execute(sql + " LIMIT ?", (limit,))
-            return [dict(row) for row in rows]
+            total = conn.execute(f"SELECT count(*) {source}", params).fetchone()[0]
+            rows = conn.execute(sql, [*params, -1 if limit is None else limit])
+            return [dict(row) for row in rows], total
 
     def update_status(self, code, status, previous=None):
         if status not in REPORT_STATES:

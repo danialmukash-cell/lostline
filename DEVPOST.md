@@ -18,7 +18,7 @@ The prototype uses a fictional transit network and inventory. A real deployment 
 
 ## How it uses Twilio
 
-An incoming Twilio Voice webhook returns TwiML with Connect and ConversationRelay. Twilio handles recognition, speech synthesis and interruption during playback. Our Python WebSocket service processes final prompts, handles caller corrections and suppresses stale replies. On a follow-up call it accepts spoken digits across several turns or keypad input. It runs all-MiniLM-L6-v2 locally with ONNX Runtime, then saves confirmed reports in SQLite. The browser client provides a separate rehearsal path to the same engine.
+An incoming Twilio Voice webhook returns TwiML with Connect and ConversationRelay. Twilio handles recognition, speech synthesis and interruption during playback. Our Python WebSocket service processes final prompts, handles caller corrections and suppresses stale replies. It notices a silent caller, asks twice and then ends the session with an `end` message. On a follow-up call it accepts spoken digits across several turns or keypad input. It runs all-MiniLM-L6-v2 locally with ONNX Runtime, then saves confirmed reports in SQLite. The browser client provides a separate rehearsal path to the same engine.
 
 **Built with**
 
@@ -26,7 +26,7 @@ Twilio Programmable Voice, ConversationRelay, Python, FastAPI, WebSockets, ONNX 
 
 ## Instructions for judges
 
-Call the project number and say “I left my orange backpack on Line 2.” When asked, say “A tiny green dinosaur is hanging from the zipper.” Confirm by saying “Yes, please.” Save the reference. Dial again, say “Check my report” and read the digits in two groups of four. You can also key in all eight digits. A new report starts in staff review. The browser’s umbrella and headphones examples offer two more cases. The caller demo requires no login. Please use fictional information only.
+Call the project number and say “I left my orange backpack on Line 2.” When asked, say “A tiny green dinosaur is hanging from the zipper.” Confirm by saying “Yes, please.” Save the reference. Dial again, say “Check my report” and read the digits in two groups of four. You can also key in all eight digits. A new report starts in staff review. Go off script if you like: correct yourself, ask “Are you a robot?”, or report a second item. The browser’s umbrella and headphones examples offer two more cases. The caller demo requires no login. The staff queue at /desk uses the login given in the private testing notes of this submission. Please use fictional information only.
 
 ## Recording plan for a 95-second video
 
@@ -42,4 +42,4 @@ Call the project number and say “I left my orange backpack on Line 2.” When 
 
 ## Before publishing
 
-Use the [public repository](https://github.com/danialmukash-cell/lostline) with its [MIT license](LICENSE) for the code field. Add the tested international number, working demo URL and public YouTube video under three minutes. Verify the call, reference lookup and access through judging. Confirm personal eligibility and affiliation answers. [Official event](https://twilio.devpost.com/) · [Rules](https://twilio.devpost.com/rules)
+Use the [public repository](https://github.com/danialmukash-cell/lostline) with its [MIT license](LICENSE) for the code field. Add the tested international number, working demo URL and public YouTube video under three minutes. Set a fixed `LOSTLINE_DESK_PASSWORD` on the host and put it only in the testing instructions of the submission form, never in this repository. Verify the call, reference lookup and access through judging, which ends on 16 February 2027. Confirm personal eligibility and affiliation answers. [Official event](https://twilio.devpost.com/) · [Rules](https://twilio.devpost.com/rules)

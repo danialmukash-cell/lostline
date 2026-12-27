@@ -1,0 +1,48 @@
+// Run with: node --test tests
+const test = require("node:test");
+const assert = require("node:assert");
+const { isPrivate, isReference } = require("../web/privacy.js");
+
+test("a reference may come with ordinary words around it", () => {
+  for (const text of [
+    "25623406",
+    "2562 3406",
+    "2562-3406",
+    "2 5 6 2",
+    "It’s 2562 3406.",
+    "Sure, 25623406",
+    "The number is 25623406, thank you",
+    "Check my report 25623406",
+    "What is the status of my report 2562 3406?",
+    "Hi, my reference is 25623406",
+  ])
+    assert.ok(isReference(text), text);
+});
+
+test("other numbers are not references", () => {
+  for (const text of [
+    "",
+    "check my report",
+    "check my report 555 010 2030",
+    "check my report 123-45-6789",
+    "my status 555-010-2030",
+    "my phone is 5550102030",
+    "my password is 25623406",
+    "call me at 25623406",
+    "2562 or 3406 my report 11",
+  ])
+    assert.ok(!isReference(text), text);
+});
+
+test("private details never leave the browser", () => {
+  for (const text of [
+    "write to me@example.com",
+    "my phone is 555-010-2030",
+    "my password is tiger",
+    "my credit card number is on it",
+    "social security",
+  ])
+    assert.ok(isPrivate(text), text);
+  for (const text of ["I left it on Line 2", "Bus 12, about 10 minutes ago", "my credit card"])
+    assert.ok(!isPrivate(text), text);
+});

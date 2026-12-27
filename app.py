@@ -2,18 +2,20 @@
 
 import asyncio
 import hashlib
+import mimetypes
 import os
 import re
 import sqlite3
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 from xml.etree import ElementTree as XML
 
 from agent.dialogue import PHONE_HELLO, Call
 from agent.operator import operator_routes
+from agent.phone import Timing, hang_up, serve_phone
 from agent.reports import Reports
-from agent.search import Finder
+from agent.search import TYPES, Finder
 from fastapi import (
     FastAPI,
     HTTPException,
@@ -27,12 +29,15 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import FormData
 from twilio.request_validator import RequestValidator
 
+mimetypes.add_type("image/webp", ".webp")  # Python 3.11 does not know it
 ROOT = Path(__file__).resolve().parent
 WEB = ROOT / "web"
 DB = ROOT / "data" / "reports.sqlite3"
+# Words that speech recognition should expect. Private inventory marks stay out.
+HINTS = ["Lostline", "Mira", *(f"Line {n}" for n in (1, 2, 3)), "Bus 7", "Bus 12", *TYPES]
 
 
-def build(db=None, public=None, token=None, desk_password=None):
+def build(db=None, public=None, token=None, desk_password=None, timing=Timing()):
     base = (public if public is not None else os.getenv("PUBLIC_BASE_URL", "")).rstrip("/")
     secret = token if token is not None else os.getenv("TWILIO_AUTH_TOKEN", "")
     if base and not re.fullmatch(r"https://[a-zA-Z0-9.-]+(?::\d+)?", base):
@@ -80,11 +85,13 @@ def build(db=None, public=None, token=None, desk_password=None):
         await ws.send_json(call.view())
         try:
             for _ in range(80):
-                msg = await asyncio.wait_for(ws.receive_json(), timeout=900)
+                msg = await asyncio.wait_for(ws.receive_json(), timeout=timing.idle)
                 if not isinstance(msg, dict):
                     break
                 if msg.get("reset") is True:
+                    misses = call.misses
                     call = Call(app.state.finder, app.state.reports)
+                    call.misses = misses
                 elif isinstance(msg.get("status"), str) and re.fullmatch(r"\d{8}", msg["status"]):
                     await ws.send_json(
                         {
@@ -103,9 +110,9 @@ def build(db=None, public=None, token=None, desk_password=None):
                 else:
                     break
                 await ws.send_json(call.view())
-            await ws.close(code=1000)
-        except (WebSocketDisconnect, asyncio.TimeoutError, ValueError):
-            return
+        except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, KeyError):
+            pass
+        await hang_up(ws)
 
     @app.post("/voice")
     async def voice(request: Request):
@@ -120,7 +127,10 @@ def build(db=None, public=None, token=None, desk_password=None):
         body = await request.body()
         if len(body) > 32768:
             raise HTTPException(413)
-        fields = FormData(parse_qsl(body.decode(), keep_blank_values=True))
+        try:
+            fields = FormData(parse_qsl(body.decode(), keep_blank_values=True))
+        except UnicodeDecodeError:
+            raise HTTPException(400) from None
         sig = request.headers.get("x-twilio-signature", "")
         if not sig or not validator.validate(base + "/voice", fields, sig):
             raise HTTPException(403)
@@ -135,6 +145,7 @@ def build(db=None, public=None, token=None, desk_password=None):
             interruptible="any",
             reportInputDuringAgentSpeech="any",
             dtmfDetection="true",
+            hints=",".join(HINTS),
         )
         return Response(XML.tostring(response, encoding="utf-8"), media_type="application/xml")
 
@@ -153,10 +164,11 @@ def build(db=None, public=None, token=None, desk_password=None):
             return
         await ws.accept()
         try:
-            setup = await asyncio.wait_for(ws.receive_json(), timeout=8)
+            setup = await asyncio.wait_for(ws.receive_json(), timeout=timing.setup)
+            setup = setup if isinstance(setup, dict) else {}
             sid = setup.get("callSid", "")
             if setup.get("type") != "setup" or not isinstance(sid, str) or not sid:
-                await ws.close(code=1008)
+                await hang_up(ws, code=1008)
                 return
             call = Call(
                 app.state.finder,
@@ -164,92 +176,11 @@ def build(db=None, public=None, token=None, desk_password=None):
                 "phone",
                 hashlib.sha256(sid.encode()).hexdigest(),
             )
-            await serve_phone(ws, call)
-        except (WebSocketDisconnect, asyncio.TimeoutError, ValueError):
-            return
+            await serve_phone(ws, call, timing)
+        except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, KeyError):
+            await hang_up(ws)
 
     return app
-
-
-async def serve_phone(ws, call):
-    # One worker owns the dialogue. Interruptions invalidate stale audio,
-    # while a consented database write remains idempotent across retries.
-    turns = asyncio.Queue(maxsize=6)
-    generation = 0
-    digits = ""
-
-    async def respond():
-        while True:
-            stamp, kind, value = await turns.get()
-            try:
-                if kind == "reference":
-                    reply = await asyncio.to_thread(call.lookup, value)
-                    call.partial_reference = ""
-                    if call.stage in ("item", "lookup"):
-                        call.say("item", reply)
-                elif kind == "clear":
-                    call.partial_reference = ""
-                    reply = call.say("item", value) if call.stage == "lookup" else value
-                elif kind == "speech":
-                    reply = await asyncio.to_thread(call.turn, value)
-                else:
-                    reply = value
-            except sqlite3.Error:
-                reply = "The desk is temporarily unavailable. Please try again."
-            if stamp == generation:
-                await ws.send_json(
-                    {
-                        "type": "text",
-                        "token": reply,
-                        "last": True,
-                        "interruptible": True,
-                        "preemptible": True,
-                    }
-                )
-
-    worker = asyncio.create_task(respond())
-    try:
-        for _ in range(200):
-            # Drain frames already buffered by the socket before scheduling
-            # a reply. wait_for() would schedule a second task per receive.
-            async with asyncio.timeout(120):
-                data = await ws.receive_json()
-            kind = data.get("type")
-            if kind == "interrupt":
-                generation += 1
-                continue
-            if kind == "error":
-                break
-            if kind == "dtmf":
-                d = str(data.get("digit", ""))
-                if d == "*":
-                    digits = ""
-                    action = ("clear", "Enter the eight digits again, or describe your item.")
-                elif re.fullmatch("[0-9]", d):
-                    digits += d
-                    if len(digits) < 8:
-                        continue
-                    action = ("reference", digits)
-                    digits = ""
-                else:
-                    continue
-            elif kind == "prompt" and data.get("last") is True:
-                text = data.get("voicePrompt")
-                if not isinstance(text, str) or not text.strip():
-                    continue
-                digits = ""
-                action = ("speech", text[:400])
-            else:
-                continue
-            generation += 1
-            if turns.full() or worker.done():
-                break
-            turns.put_nowait((generation, *action))
-        await ws.close()
-    finally:
-        worker.cancel()
-        with suppress(asyncio.CancelledError, WebSocketDisconnect):
-            await worker
 
 
 app = build()

@@ -3,7 +3,7 @@
 from hmac import compare_digest
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel
@@ -49,13 +49,17 @@ def operator_routes(web, password):
         )
 
     @router.get("/api/reports")
-    def reports(request: Request):
+    def reports(
+        request: Request,
+        status: STATUS | None = None,
+        code: Annotated[str | None, Query(pattern=r"^[0-9]{8}$")] = None,
+    ):
         state = request.app.state
         marks = {item["id"]: item["marks"][0] for item in state.finder.catalog}
-        rows = state.reports.recent(limit=100)
+        rows, total = state.reports.recent(limit=100, status=status, code=code)
         for row in rows:
             row["inventoryMark"] = marks.get(row["lead"])
-        return JSONResponse(rows, headers=private)
+        return JSONResponse(rows, headers={**private, "X-Total-Count": str(total)})
 
     @router.patch("/api/reports/{code}")
     def change(

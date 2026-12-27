@@ -13,6 +13,26 @@
   color: var(--muted);
   margin: 12px 0 0;
 }
+#search {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-bottom: 14px;
+  color: var(--muted);
+  font-size: 14px;
+}
+#search input {
+  width: 130px;
+  padding: 8px 10px;
+  border: 1px solid #8894a3;
+  border-radius: 9px;
+  background: white;
+  color: var(--ink);
+}
+#queue {
+  margin-bottom: 40px;
+}
 .queue-tabs {
   display: flex;
   gap: 24px;

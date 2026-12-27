@@ -26,5 +26,5 @@ if args.update:
         sys.exit("Unknown reference")
     print("Updated", code, state)
 else:
-    for row in queue.recent():
+    for row in queue.recent()[0]:
         print(json.dumps(row, ensure_ascii=True))
