@@ -93,12 +93,11 @@ def build(db=None, public=None, token=None, desk_password=None, timing=Timing())
                     call = Call(app.state.finder, app.state.reports)
                     call.misses = misses
                 elif isinstance(msg.get("status"), str) and re.fullmatch(r"\d{8}", msg["status"]):
-                    await ws.send_json(
-                        {
-                            "lookup": msg["status"],
-                            "message": await asyncio.to_thread(call.lookup, msg["status"]),
-                        }
-                    )
+                    try:
+                        answer = await asyncio.to_thread(call.lookup, msg["status"])
+                    except sqlite3.Error:
+                        answer = "The desk is temporarily unavailable. Please try again."
+                    await ws.send_json({"lookup": msg["status"], "message": answer})
                     continue
                 elif isinstance(msg.get("text"), str) and 0 < len(msg["text"]) <= 400:
                     try:
@@ -110,7 +109,7 @@ def build(db=None, public=None, token=None, desk_password=None, timing=Timing())
                 else:
                     break
                 await ws.send_json(call.view())
-        except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, KeyError):
+        except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, KeyError, RecursionError):
             pass
         await hang_up(ws)
 
@@ -177,7 +176,7 @@ def build(db=None, public=None, token=None, desk_password=None, timing=Timing())
                 hashlib.sha256(sid.encode()).hexdigest(),
             )
             await serve_phone(ws, call, timing)
-        except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, KeyError):
+        except (WebSocketDisconnect, asyncio.TimeoutError, ValueError, KeyError, RecursionError):
             await hang_up(ws)
 
     return app

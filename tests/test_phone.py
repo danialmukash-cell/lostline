@@ -1,8 +1,10 @@
 """The phone line over time: silence, keys with pauses, interruptions and hanging up."""
 
 import asyncio
+import sqlite3
 import time
 import unittest
+from unittest import mock
 from urllib.parse import urlencode
 from xml.etree import ElementTree as ET
 
@@ -17,6 +19,7 @@ from twilio.request_validator import RequestValidator
 BASE = "https://rail.example.invalid"
 TOKEN = "test-only-placeholder"
 SIGN = RequestValidator(TOKEN)
+ORIGIN = {"origin": "http://testserver"}
 
 
 class Line:
@@ -173,6 +176,27 @@ class HangingUp(PhoneLine):
         _, call = self.play(script)
         self.assertEqual(len(self.rows(call)), 1)
 
+    def test_speaking_over_the_goodbye_keeps_the_line_open(self):
+        async def script(line):
+            for text in (BAG, DINO, "Yes.", "That's all, thanks."):
+                await line.say(text)
+            line.frame(type="interrupt", utteranceUntilInterrupt="Keep your reference")
+            await asyncio.sleep(0.3)
+            self.assertFalse(line.closed)
+            self.assertIn("reference is", await line.say("Wait, can you repeat the number?"))
+
+        self.play(script, regret=2)
+
+    def test_noise_over_the_goodbye_still_ends_the_call(self):
+        async def script(line):
+            for text in (BAG, DINO, "Yes.", "Goodbye."):
+                await line.say(text)
+            line.frame(type="interrupt", utteranceUntilInterrupt="Keep")
+            await line.until(lambda: line.closed, 2)
+
+        line, _ = self.play(script, regret=0.2)
+        self.assertTrue(line.ended)
+
 
 class Keys(PhoneLine):
     def test_a_doubled_key_does_not_spoil_the_next_try(self):
@@ -188,6 +212,24 @@ class Keys(PhoneLine):
             self.assertIn(STATUS["pending"], line.heard[-1])
 
         self.play(script)
+
+    def test_a_wrong_number_can_be_dialled_again_at_once(self):
+        code = self.filed()
+        wrong = code[:7] + str((int(code[7]) + 1) % 10)
+
+        async def script(line):
+            for pause in (0, 0.1, 0.35):
+                before = len(line.sent)
+                await line.keys(wrong, gap=0.01)
+                await line.until(lambda: len(line.sent) > before)
+                await asyncio.sleep(pause)
+                before = len(line.sent)
+                await line.keys(code, gap=0.04)
+                await line.until(lambda: len(line.sent) > before, 2)
+                self.assertEqual(line.heard[-1], STATUS["pending"], pause)
+                await asyncio.sleep(0.5)
+
+        self.play(script, key_gap=0.4)
 
     def test_a_pause_says_how_many_digits_came_in(self):
         code = self.filed()
@@ -331,6 +373,53 @@ class Interruptions(PhoneLine):
         finally:
             self.talk = talk
 
+    def test_noise_does_not_leave_the_caller_in_silence(self):
+        async def script(line):
+            question = await line.say(BAG)
+            line.frame(type="interrupt", utteranceUntilInterrupt="I found a")
+            self.assertEqual(await line.answer(timeout=2), question)
+
+        self.play(script, cut=0.1)
+
+    def test_an_answer_held_back_by_noise_still_comes(self):
+        async def script(line):
+            await line.say(BAG)
+            line.speak(DINO)
+            line.frame(type="interrupt", utteranceUntilInterrupt="")
+            self.assertIn(QUESTION, await line.answer(timeout=2))
+
+        self.play(script, cut=0.1)
+
+    def test_endless_noise_falls_back_to_silence(self):
+        async def script(line):
+            await line.say(BAG)
+            for _ in range(8):
+                line.frame(type="interrupt", utteranceUntilInterrupt="")
+                await asyncio.sleep(0.05)
+            self.assertLessEqual(len(line.heard), 5)
+
+        self.play(script, cut=0.02)
+
+    def test_other_replies_do_not_push_the_reference_out(self):
+        async def script(line):
+            for text in (BAG, DINO, "Yes."):
+                await line.say(text)
+            await line.say("Thank you.")
+
+        line, _ = self.play(script)
+        self.assertFalse(line.sent[-2]["preemptible"])
+        self.assertTrue(line.sent[-1]["preemptible"])
+
+    def test_a_reference_that_was_cut_off_is_said_before_goodbye(self):
+        async def script(line):
+            for text in (BAG, DINO, "Yes."):
+                await line.say(text)
+            line.frame(type="interrupt", utteranceUntilInterrupt="Filed for staff")
+            await line.say("Thanks, bye.")
+
+        line, call = self.play(script)
+        self.assertIn(call.spell(call.code), line.heard[-1])
+
 
 class RoughEdges(PhoneLine):
     def test_an_error_frame_does_not_hang_up(self):
@@ -422,14 +511,33 @@ class Server(unittest.TestCase):
             with self.assertRaises(WebSocketDisconnect) as closed:
                 ws.receive_json()
             self.assertEqual(closed.exception.code, 1000)
-        with self.client.websocket_connect("/demo", headers={"origin": "http://testserver"}) as ws:
+        with self.client.websocket_connect("/demo", headers=ORIGIN) as ws:
             ws.receive_json()
             with self.assertRaises(WebSocketDisconnect) as closed:
                 ws.receive_json()
             self.assertEqual(closed.exception.code, 1000)
 
+    def test_a_busy_database_does_not_end_the_conversation(self):
+        with self.client.websocket_connect("/demo", headers=ORIGIN) as ws:
+            ws.receive_json()
+            ws.send_json({"text": BAG})
+            ws.receive_json()
+            reports = self.client.app.state.reports
+            with mock.patch.object(reports, "status", side_effect=sqlite3.OperationalError):
+                ws.send_json({"status": "12345678"})
+                self.assertIn("unavailable", ws.receive_json()["message"])
+            ws.send_json({"text": DINO})
+            self.assertIn(QUESTION, ws.receive_json()["message"])
+
+    def test_a_deeply_nested_frame_only_closes_its_own_socket(self):
+        with self.client.websocket_connect("/demo", headers=ORIGIN) as ws:
+            ws.receive_json()
+            ws.send_text("[" * 30000)
+            with self.assertRaises(WebSocketDisconnect):
+                ws.receive_json()
+
     def test_a_reset_in_the_browser_keeps_the_count_of_misses(self):
-        with self.client.websocket_connect("/demo", headers={"origin": "http://testserver"}) as ws:
+        with self.client.websocket_connect("/demo", headers=ORIGIN) as ws:
             ws.receive_json()
             for _ in range(4):
                 ws.send_json({"status": "00000000"})

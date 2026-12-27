@@ -292,7 +292,8 @@ function submit(value) {
     return;
   }
   const reference =
-    ["item", "lookup"].includes(phase) && privacy.isReference(value);
+    ["item", "lookup"].includes(phase) &&
+    privacy.isReference(value, phase === "lookup");
   if (!reference && privacy.isPrivate(value)) {
     const refusal =
       "Please leave out private details. Use My reports for references.";

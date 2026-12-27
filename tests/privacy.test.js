@@ -34,6 +34,25 @@ test("other numbers are not references", () => {
     assert.ok(!isReference(text), text);
 });
 
+test("the question about the reference allows any words around it", () => {
+  for (const text of [
+    "I'd like to check my report 14233018",
+    "My ticket number is 1423 3018",
+    "Can you check 2562 3406?",
+    "2562 and then 3406",
+    "I think it says 2 5 6 2 3 4 0 6",
+  ])
+    assert.ok(isReference(text, true), text);
+  for (const text of [
+    "my phone is 5550102030",
+    "my password is 25623406",
+    "call me at 25623406",
+    "2562 on 3406 11",
+    "I have one",
+  ])
+    assert.ok(!isReference(text, true), text);
+});
+
 test("private details never leave the browser", () => {
   for (const text of [
     "write to me@example.com",

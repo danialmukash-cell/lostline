@@ -12,7 +12,11 @@ const privacy = (() => {
     ).split(" "),
   );
 
-  function isReference(text) {
+  // After "say your eight digits" any words may stand around them, except these.
+  const OTHER_NUMBER =
+    /\b(?:phone|call|text|card|account|passport|license|licence|id|zip|mobile|cell|pass(?:word|code)|pin)\b/i;
+
+  function isReference(text, asked = false) {
     const words = text
       .toLowerCase()
       .replace(/['’]/g, "")
@@ -22,7 +26,11 @@ const privacy = (() => {
     const first = numbers.indexOf(true);
     if (first < 0) return false;
     const last = numbers.lastIndexOf(true);
-    const digits = words.slice(first, last + 1).join("");
+    const digits = words
+      .slice(first, last + 1)
+      .filter((word) => !["and", "then"].includes(word))
+      .join("");
+    if (asked && /^\d{8}$/.test(digits)) return !OTHER_NUMBER.test(text);
     return (
       /^\d{1,8}$/.test(digits) &&
       words.every((word, i) => numbers[i] || AROUND.has(word))

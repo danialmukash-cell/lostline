@@ -3,6 +3,7 @@
 import json
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -141,6 +142,12 @@ AFTER_HEDGE = re.compile(r"^ ?(?:$|(?:maybe|perhaps|just|only|except|i think|pro
 NEGATION = re.compile(
     r"\b(?:no|not|never|without|isnt|wasnt|dont|doesnt|didnt|arent|nothing|none|hasnt|havent)\b"
 )
+# "There was a guitar pin, but that was on my other bag."
+GONE = re.compile(
+    r"\b(?:used to|(?:fell|came|broke|wore|worn|fallen|peeled) off|(?:took|taken|cut|ripped|peeled) (?:\w+ ){0,4}off|"
+    r"(?:my|the|an) other (?:bag|one|pack|case|phone|keys|suitcase|wallet|bottle|umbrella)|another (?:bag|one))\b"
+)
+REFERS_BACK = re.compile(r"(?:and |then )?(?:it|that|this|they|those|one)\b")
 
 
 def claims(clue):
@@ -155,6 +162,10 @@ def claims(clue):
             if " if " in f" {hedge[0]} " or AFTER_HEDGE.match(rest):
                 piece = AFTER_HEDGE.sub("", rest).strip()
         if not piece:
+            continue
+        if GONE.search(piece):
+            if REFERS_BACK.match(piece):
+                kept = kept[:-1]
             continue
         if NEGATION.search(piece):
             if len(piece.split()) <= 3:
@@ -183,6 +194,11 @@ class Finder:
         self.class_vectors = self.embed([word for _, word in self.labels])
         self.evidence = {x["id"]: self.embed(x["marks"]) for x in self.catalog}
         self.features = {x["id"]: self.embed(x["feature"]) for x in self.catalog}
+        # A tower that is not the Eiffel Tower, a mountain bike: close in words, not in kind.
+        self.unlike = {
+            x["id"]: re.compile(r"\b(?:" + "|".join(x["unlike"]) + r")\b") for x in self.catalog
+        }
+        self.find = lru_cache(maxsize=512)(self.find)
 
     def embed(self, phrases):
         tokens = self.tokenizer.encode_batch(phrases)
@@ -198,6 +214,10 @@ class Finder:
         vec = (hidden * mask[:, :, None].astype(np.float32)).sum(axis=1)
         return vec / np.maximum(np.linalg.norm(vec, axis=1, keepdims=True), 1e-9)
 
+    def vectors(self, phrases):
+        """Like embed, for the short phrases that repeat from one candidate to the next."""
+        return self.embed(list(dict.fromkeys(phrases)))
+
     def guess(self, phrase):
         """The category of an object that no label names exactly, or nothing."""
         if not phrase:
@@ -205,6 +225,27 @@ class Finder:
         scores = self.class_vectors @ self.embed([phrase])[0]
         index = int(np.argmax(scores))
         return self.labels[index][0] if scores[index] >= self.GUESS else ""
+
+    def compare(self, clue, record):
+        """(what the clue claims, how close it is to a mark, whether it names the feature)."""
+        kept = [
+            words
+            for part in claims(clue)
+            if (words := " ".join(self.unlike[record["id"]].sub(" ", part).split()))
+        ]
+        text = " ".join(kept)
+        words = text.split()
+        if not words:
+            return "", 0.0, 0.0
+        # The whole clue, its parts, and windows of a long one: a mark mentioned at the
+        # end of a long description must not be averaged away.
+        chunks = [text, *(k for k in kept if len(k.split()) > 1)]
+        chunks += [" ".join(words[i : i + 8]) for i in range(0, max(0, len(words) - 4), 4)]
+        pieces = [" ".join(words[i : i + n]) for n in (1, 2) for i in range(len(words) - n + 1)]
+        mark = float(np.max(self.vectors(chunks) @ self.evidence[record["id"]].T))
+        feature = float(np.max(self.vectors(pieces) @ self.features[record["id"]].T))
+        # One word is no sentence, so compare it with the feature alone.
+        return text, feature if len(words) == 1 else mark, feature
 
     def find(self, item, color, route, clue=""):
         colors = color.split()
@@ -215,27 +256,15 @@ class Finder:
         ]
         if not pool or not clue:
             return Result(len(pool))
-        kept = claims(clue)
-        text = " ".join(kept)
-        words = text.split()
-        if not words:
-            return Result(len(pool))
-        # The whole clue, its parts, and windows of a long one: a mark mentioned at the
-        # end of a long description must not be averaged away.
-        chunks = [text, *(k for k in kept if len(k.split()) > 1)]
-        chunks += [" ".join(words[i : i + 8]) for i in range(0, max(0, len(words) - 4), 4)]
-        chunks = self.embed(list(dict.fromkeys(chunks)))
-        pieces = self.embed(
-            [" ".join(words[i : i + n]) for n in (1, 2) for i in range(len(words) - n + 1)]
-        )
         ranked = []
         for x in pool:
-            mark = float(np.max(chunks @ self.evidence[x["id"]].T))
-            feature = float(np.max(pieces @ self.features[x["id"]].T))
-            # One word is no sentence, so compare it with the feature alone.
-            ranked.append((feature if len(words) == 1 else mark, feature, x))
+            text, mark, feature = self.compare(clue, x)
+            if text:
+                ranked.append((mark, feature, x, text))
+        if not ranked:
+            return Result(len(pool))
         ranked.sort(key=lambda r: r[0], reverse=True)
-        score, feature, best = ranked[0]
+        score, feature, best, text = ranked[0]
         # Semantic proximity alone can overlook a contradictory color. The color of the
         # item itself ("hanging from my orange bag") says nothing about the mark.
         own = "|".join(colors or [best["color"]])

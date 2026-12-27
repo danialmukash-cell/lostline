@@ -400,7 +400,7 @@ class Clues(Conversation):
         self.assertEqual((call.stage, call.route, call.notes), ("detail", "Bus 12", ""))
         self.assertIn("Bus 12", call.replies[-1])
         call = self.talk("I lost my scarf", "thirty eight")
-        self.assertEqual((call.route, call.notes), ("Line 38", ""))
+        self.assertEqual((call.route, call.notes), ("Bus 38", ""))
 
     NAME = "My name is written inside in black marker."
 
@@ -486,7 +486,7 @@ class Routes(Conversation):
             ("um, one", "Line 1"),
             ("It was one.", "Line 1"),
             ("number one", "Line 1"),
-            ("twenty one", "Line 21"),
+            ("twenty one", "Bus 21"),
             ("I'm not sure, maybe Line 2", "Line 2"),
             ("I think it was line two", "Line 2"),
         ]:

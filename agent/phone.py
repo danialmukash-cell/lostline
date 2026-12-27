@@ -12,6 +12,7 @@ log = logging.getLogger("lostline")
 MAX_FRAMES = 1000
 MAX_WAITING = 64
 MAX_ERRORS = 5
+MAX_CUTS = 3  # noises in a row that bring the question back
 GONE = (WebSocketDisconnect, RuntimeError)
 
 
@@ -25,6 +26,8 @@ class Timing:
     route_pause: float = 2.5  # before keys such as 1, 2 count as Bus 12
     per_letter: float = 0.07  # to speak a reply
     farewell: float = 1.5  # after goodbye, for a last word
+    regret: float = 8  # when the caller speaks over the goodbye
+    cut: float = 4  # after an interruption without words
     setup: float = 8  # for Twilio to introduce the call
     idle: float = 900  # for a browser tab
 
@@ -47,8 +50,11 @@ class PhoneCall:
         self.connected = True
         self.quiet_since = self.clock()
         self.last_key = 0.0
-        self.key_tail = self.hinted = False
-        self.nudges = 0
+        self.hinted = False
+        self.entry_end = None  # when the last full entry on the keypad ended
+        self.extra_keys = []  # pressed right after it
+        self.nudges = self.cuts = 0
+        self.cut = False  # interrupted, and no words since
 
     # --- what the caller does ----------------------------------------------------------
 
@@ -59,7 +65,7 @@ class PhoneCall:
             # scheduled, so only the last of several sentences is answered.
             try:
                 data = await self.ws.receive_json()
-            except (ValueError, KeyError):
+            except (ValueError, KeyError, RecursionError):
                 data = {"type": "error", "description": "Unreadable frame"}
             kind = data.get("type") if isinstance(data, dict) else None
             if kind == "error":
@@ -103,22 +109,44 @@ class PhoneCall:
             self.quiet_since = max(self.quiet_since, when)
             if kind == "interrupt":
                 self.quiet_since = when
+                self.cut = True
                 if isinstance(value, str) and "should i file" not in value.lower():
                     self.call.not_heard()
                 continue
-            self.nudges = 0
+            self.nudges = self.cuts = 0
+            self.cut = False
             if kind == "key":
-                if self.key_tail and value != "*" and when - self.last_key < self.timing.key_gap:
-                    self.last_key = when
-                    continue  # the rest of an entry with a doubled key
+                keys = self.fresh_keys(value, when)
+                if not keys:
+                    continue
                 self.last_key, self.hinted = when, False
-                reply = await self.ask(self.call.key, value)
-                self.key_tail = reply is not None and value not in "*#"
+                reply = None
+                for key in keys:
+                    reply = await self.ask(self.call.key, key) or reply
+                self.entry_end = when if reply is not None and value not in "*#" else None
                 stamp = self.generation
             else:
                 reply = await self.ask(self.call.turn, value)
             if reply is not None:
                 await self.speak(reply, stamp)
+
+    def fresh_keys(self, key, when):
+        """The keys to read now. A doubled key makes an entry too long, and its last digits
+        come after the answer. A whole new entry comes just as fast, but has more keys."""
+        if self.entry_end is None or key == "*":
+            self.extra_keys = []
+            return [key]
+        soon = when - self.entry_end < self.timing.key_gap
+        steady = self.extra_keys and when - self.last_key < self.timing.key_gap / 2
+        if not soon and not steady:
+            self.extra_keys = []
+            return [key]
+        self.extra_keys.append(key)
+        self.last_key = when
+        if len(self.extra_keys) < 3:
+            return []
+        keys, self.extra_keys = self.extra_keys, []
+        return keys
 
     async def ask(self, action, *value):
         self.filed = self.call.filed
@@ -133,8 +161,9 @@ class PhoneCall:
             return f"Sorry, something went wrong. {self.call.last}"
 
     async def speak(self, reply, stamp):
-        # A reference is always spoken, because its report is already saved.
-        if stamp != self.generation and self.call.filed == self.filed:
+        # A reference is always spoken in full, because its report is already saved.
+        filing = self.call.filed != self.filed
+        if stamp != self.generation and not filing:
             self.call.not_heard()
             return
         if not self.connected:
@@ -146,7 +175,7 @@ class PhoneCall:
                     "token": reply,
                     "last": True,
                     "interruptible": True,
-                    "preemptible": True,
+                    "preemptible": not filing,
                 }
             )
         self.quiet_since = self.clock() + len(reply) * self.timing.per_letter
@@ -155,7 +184,9 @@ class PhoneCall:
         if not self.connected:
             return self.clock() + 60
         if self.call.ended:
-            return self.quiet_since + self.timing.farewell
+            return self.quiet_since + (self.timing.regret if self.cut else self.timing.farewell)
+        if self.cut and self.cuts < MAX_CUTS:
+            return self.quiet_since + self.timing.cut
         silence = self.quiet_since + self.timing.silence
         if self.call.keys and not self.hinted:
             return min(silence, self.last_key + self.key_pause)
@@ -172,7 +203,13 @@ class PhoneCall:
             with suppress(*GONE):
                 await self.ws.send_json({"type": "end"})
             return False
-        if self.call.keys and not self.hinted:
+        if self.cut and self.cuts < MAX_CUTS:
+            # A cough or a voice nearby stopped Mira, so she says it again.
+            self.cut = False
+            self.cuts += 1
+            self.filed = self.call.filed
+            reply = self.call.asking(self.call.last)
+        elif self.call.keys and not self.hinted:
             self.hinted = True
             reply = await self.ask(self.call.keys_done)
         else:

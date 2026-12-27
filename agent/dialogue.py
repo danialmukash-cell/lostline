@@ -21,7 +21,13 @@ LOOKUP_LIMIT = "That’s the lookup limit for this call. Please visit the transi
 CANCELLED = (
     "All right. I haven’t filed anything. You can still correct a detail, or say start over."
 )
+CANCELLED_NEXT = "All right. I haven’t filed this one. Your earlier report stays filed."
+UNCHANGED = (
+    "That report is already with staff, so I can’t change it. "
+    "Say new report to file a corrected one."
+)
 PRIVACY = "Please leave out personal details and numbers. Just describe the item, its route or a visible feature."
+ONE_ITEM = "One item per report. After this one, you can say new report."
 ASK = "What’s one detail only you would know, like a mark or something attached to it?"
 QUESTION = "Should I file a report for your"
 BLOCKED = re.compile(
@@ -35,23 +41,49 @@ MAX_REPORTS = 3
 # "Actually", "sorry" and the like divide what was said first from the correction.
 FIX = re.compile(
     r"\b(?:actually|i meant|i mean|sorry|correction|(?<!to )wait(?! for)|it was really|make (?:that|it)|scratch that|"
-    r"no (?=(?:it|its|line|bus|the|on|my|not|number|that)\b)|change (?:it|that|the \w+)(?: to)?)\b"
+    r"no (?=(?:it|its|line|bus|the|on|my|not|number|that|a|an)\b)|change (?:it|that|the \w+)(?: to)?)\b"
 )
 CLUE = re.compile(
-    r"\b(?:with|it has|it had|they have|they had|theres|there is|there are|there was|its got|it s got|has got)\b"
+    r"\b(?:with(?! (?:me|us|him|her|them)\b)|it has|it had|they have|they had|theres|there is|there are|there was|"
+    r"its got|has got)\b"
 )
 DESCRIBES = re.compile(
     r"\b(?:has|have|had|theres|there is|there are|there was|its got|with|on the|inside|says|name|written|attached|"
+    r"in (?:the|my|a|its) (?:\w+ )?(?:pocket|side|front|back|bottom|top)|(?:was|were|is|are) in it|"
     r"hanging|clipped|mark|scratch|stain|tear|torn|broken|sticker|the \w+(?: \w+)? (?:is|was|are|were|looks))\b"
 )
+REQUEST_TO_ADD = re.compile(
+    r"^(?:(?:please|yes|and|oh|ok|okay) )*(?:can|could|would) you (?:please )?(?:also )?(?:add|note|write|mention|say)(?: down)?\b"
+)
+CHANGE = re.compile(
+    r"\b(?:change|edit|update|add|fix|correct|remove|delete|withdraw|cancel|forgot to|not)\b"
+)
+# "No", "I said" and the like mark a correction even while Mira is asking for a detail.
+MARKER = re.compile(
+    r"\b(?:no|nope|nah|not|isnt|wasnt|i said|i meant|i mean|instead|rather|actually)\b"
+)
+ALSO = re.compile(r"\b(?:also|too|as well|another|and|plus)\b")
+_THING = rf"(?:my|our|a|an|the|some)(?: {SHADE}{COLOR}| \w+)? (?:{NOUN_WORDS})(?! (?:was|were|is|are|has|had|in)\b)"
+# "And my gloves too", "yes, and I also lost my gloves": a second item, not a correction.
+SECOND = re.compile(
+    rf"(?:^|\b(?:and|but|yes|yeah|please|oh|also|plus) )(?:i (?:also |just )?(?:lost|left|forgot|dropped|misplaced) )?"
+    rf"(?:also )?{_THING}(?: (?:too|as well|also|please|there|with it))*$"
+)
+ALSO_LOST = re.compile(
+    r"\b(?:also|and) (?:lost|left|forgot|dropped) (?:my|a|an|the)\b|"
+    r"\b(?:lost|left|forgot|dropped) (?:my|a|an|the) .*\b(?:too|as well)$"
+)
+NEXT_THING = re.compile(rf"(?: and| plus)?(?: also)?(?: (?:my|our|a|an|the|some))?(?: {COLOR})? $")
+STORY = re.compile(r"\b(?:when|while|because|since|as|after|before|next to|near)\b")
+OWN_WORDS = rf"(?: (?:my|our|a|an|the|this|that|some|{SHADE}{COLOR}|small|big|large|little|old|new|leather))* "
 # Words that may stand before a bare correction such as "no, it's a blue one".
 OPENING = re.compile(
     r"^(?:no|nope|nah|yes|yeah|oh|well|so|like|i mean|i meant|i said|i think|i believe|it is|it was|it should be|its|"
     r"thats|that is|that was|this is|more like|rather|really|should be|is|was|a|an|the|my|in|maybe|probably|kind of|"
-    r"sort of|definitely|just|and|but|on)\b ?"
+    r"sort of|definitely|just|and|but|on|more of|yep|sorry|sure)\b ?"
 )
 CLOSING = re.compile(
-    r" ?\b(?:please|sorry|actually|instead|i think|one|1|in colou?r|colou?red|on|on the|thanks|not)$"
+    r" ?\b(?:by the way|please|sorry|actually|instead|i think|one|1|in colou?r|colou?red|on|on the|thanks|not)$"
 )
 PLACES = set(
     "train bus tram station stop platform house home office work seat carriage line metro subway building airport city "
@@ -61,7 +93,9 @@ NOT_AN_ITEM = re.compile(
     r"\b(?:what|who|where|why|when|how|tell|give|show|which|say|are|is|am|was|were|can|could|would|do|does|did|will|"
     r"hello|hi|hey|bye|goodbye|thank|thanks|sorry|please|representative|agent|operator|human|person|yes|no|ok|okay|i|"
     r"you|we|me|he|she|they|something|it|things|stuff|item|thing|everything|anything|nothing|one|that|them|this|here|"
-    r"there|mothers|fathers|husbands|wifes|sons|daughters|friends|mind|wrong|number|again|later|today|tomorrow|line|bus|number|report|reference|know|think|try|hear|out)\b"
+    r"there|mind|wrong|number|again|later|today|tomorrow|line|bus|report|reference|know|think|try|hear|out|thats|its|"
+    r"im|ill|id|ive|all|set|done|finished|skip|pass|unknown|none|nope|nah|dunno|cancel|stop|mine|favorite|own|also|old|"
+    rf"(?:{say.PERSON})s?)\b"
 )
 
 
@@ -98,10 +132,11 @@ class Call:
         self.first_session = session or secrets.token_hex(18)
         self.filed = 0
         self.misses = 0
+        self.finder_calls = self.looked = False
         self.greeting = PHONE_HELLO if source == "phone" else HELLO
         self.reset(self.greeting)
 
-    def reset(self, opening):
+    def reset(self, opening, waiting=()):
         self.session = self.first_session
         if self.filed:
             # One row per session keeps a repeated save harmless, so another item in
@@ -109,15 +144,16 @@ class Call:
             name = f"{self.first_session}/{self.filed + 1}"
             self.session = hashlib.sha256(name.encode()).hexdigest()
         self.stage, self.last = "item", opening
-        self.item = self.color = self.route = self.code = self.also = ""
-        self.clues = []
+        self.item = self.color = self.route = self.code = self.vehicle = ""
+        self.clues, self.waiting = [], list(waiting)  # waiting: items for later reports
         self.partial_reference = self.keys = ""
         self.lead = None
         self.tries = self.route_tries = 0
         # What a yes would answer now. "asked": the filing question. "offered": a
         # reminder to say yes. Empty: something else, so a yes brings the question back.
         self.consent = ""
-        self.ended = self.asked_kind = self.skipped = False
+        self.ended = self.asked_kind = self.skipped = self.leaving = False
+        self.cut_off = False  # the reference may not have been heard to the end
         return opening
 
     @property
@@ -137,6 +173,9 @@ class Call:
     def place(self):
         return "with the route unknown" if self.route in ("", "Unknown") else "on " + self.route
 
+    def spell(self, code):
+        return spoken(code) if self.source == "phone" else f"{code[:4]} {code[4:]}"
+
     def view(self):
         return {
             "message": self.last,
@@ -144,7 +183,6 @@ class Call:
             "item": self.label,
             "route": self.route,
             "code": self.code,
-            "hasDetail": bool(self.clues),
             "ended": self.ended,
             "review": bool(self.lead) if self.stage in ("confirm", "done") else False,
         }
@@ -160,8 +198,9 @@ class Call:
         return f"{text} {pending}"
 
     def not_heard(self):
-        """The filing question was cut off or never sent."""
+        """The last reply was cut off or never sent."""
         self.consent = ""
+        self.cut_off = self.stage == "done"
 
     # --- references -----------------------------------------------------------------
 
@@ -177,6 +216,7 @@ class Call:
     def answer_lookup(self, code):
         self.partial_reference = ""
         reply = self.lookup(code)
+        self.looked = True
         if self.item:
             return self.aside(reply)
         return self.say("lookup" if reply == NOT_FOUND else "item", reply)
@@ -204,14 +244,29 @@ class Call:
         both = keys if len(keys) == 8 else self.partial_reference + keys
         if len(both) == 8:
             return self.asking(self.answer_lookup(both))
-        if not keys:
+        # A lone key, such as 1 for yes, is no reference.
+        if not keys or (self.item and len(keys) == 1):
             return self.asking(self.last)
         self.keys = keys
         count, left = len(keys), 8 - len(keys)
-        return (
+        return self.asking(
             f"I have {count} digit{'s' if count > 1 else ''}. Please key in the other {left}, "
             "or press star to start again."
         )
+
+    def join_keys(self, text):
+        """The caller keyed a part of a reference and speaks now. Returns a reply or None."""
+        if self.item or not (heard := say.reference_digits(text, loose=True)):
+            if self.item:
+                self.keys = ""
+            return None
+        keys, self.keys = self.keys, ""
+        if len(heard) == 8 or self.partial_reference:
+            return None
+        self.stage, self.partial_reference = "lookup", keys
+        if heard == keys:  # read aloud while keying
+            return self.say("lookup", f"Please say the remaining {8 - len(keys)} digits.")
+        return None
 
     def nudge(self, count):
         """The caller has been silent for a while."""
@@ -230,6 +285,8 @@ class Call:
             self.consent = (
                 "asked" if QUESTION in reply else "offered" if "Say yes to file" in reply else ""
             )
+        if self.stage == "done" and self.spell(self.code) in reply:
+            self.cut_off = False
         return reply
 
     def reference_turn(self, text):
@@ -246,10 +303,20 @@ class Call:
         if asked and (say.is_no(text) or say.NEW_REPORT.fullmatch(text)):
             self.partial_reference = ""
             return self.say("item", self.greeting)
+        if asked and say.WANTS_REPORT.search(text) and not say.LOSS.search(text):
+            self.partial_reference = ""
+            return self.say("item", "All right. What did you lose?")
+        if (asked or rest is not None) and (
+            say.NO_REFERENCE.search(text) or (asked and say.is_enough(text))
+        ):
+            self.partial_reference = ""
+            return self.say("item", say.NO_REFERENCE_REPLY)
         if rest is not None:
             self.partial_reference = ""
         if not digits:
-            if rest is None and (say.LOSS.search(text) or nouns_in(text)):
+            if rest is None and (
+                say.LOSS.search(text) or nouns_in(text) or bag_in(text) is not None
+            ):
                 self.partial_reference = ""
                 self.stage = "item"
                 return None
@@ -279,34 +346,46 @@ class Call:
 
     def turn(self, raw):
         self.ended = False
-        # Speech after half an entry on the keypad continues that entry.
-        keys, self.keys = self.keys, ""
-        if keys and self.stage == "lookup" and not self.partial_reference:
-            self.partial_reference = keys
-        reply = self.respond(raw)
-        return reply if reply == WAIT else self.asking(reply)
-
-    def respond(self, raw):
         raw = say.tidy(raw)[:400]
         text = norm(raw)
+        reply = self.join_keys(text) if self.keys else None
+        if reply is None:
+            reply = self.respond(raw, text)
+        if self.item:
+            self.keys = ""
+        return reply if reply == WAIT else self.asking(reply)
+
+    def respond(self, raw, text):
         if not text or say.is_repeat(text):
             return self.last
+        leaving, self.leaving = self.leaving, False
         if self.stage == "done":
             return self.after_filing(raw, text)
+        if code := say.reference_in(text, self.stage == "lookup"):
+            return self.answer_lookup(code)
         if self.stage == "cancelled":
             return self.after_cancel(raw, text)
         if say.is_goodbye(text):
-            return self.goodbye()
-        if answer := say.side_answer(text):
+            return self.goodbye(leaving or bool(say.is_no(text) or re.search(r"\bno\b", text)))
+        if say.is_emergency(text) or (
+            not self.item and say.about_person(text) and not nouns_in(text) and bag_in(text) is None
+        ):
+            return say.EMERGENCY
+        # A pleasantry or a question may come with a fact in the same breath.
+        tells = self.tells(text)
+        answer = say.side_answer(text)
+        if answer and not tells:
             return self.aside(answer)
-        if say.is_hold(text):
+        if say.is_hold(text) and not tells:
             return WAIT
         if not self.item:
+            if self.looked and (reply := self.after_lookup(text)):
+                return reply
             if self.stage in ("item", "lookup"):
                 reply = self.reference_turn(text)
                 if reply is not None:
                     return reply
-            if say.found_something(text):
+            if self.has_found_something(text):
                 return say.FOUND_REPLY
         elif say.reference_request(text) is not None and self.stage != "detail":
             return self.aside("Say start over if you would rather check a report.")
@@ -316,19 +395,62 @@ class Call:
             return self.reset(self.greeting)
         if say.is_thanks(text) and not say.is_no(text):
             return self.aside("You’re welcome.")
-        if say.is_stop(text) or (say.is_no(text) and self.stage == "confirm"):
-            return self.say("cancelled", CANCELLED)
+        if self.item and say.GOT_IT_BACK.search(text):
+            return "Glad you have it back. " + self.cancel()
+        if (
+            say.is_stop(text)
+            or (self.item and say.REFUSAL.match(text))
+            or (say.is_no(text) and self.stage == "confirm")
+        ):
+            return self.cancel()
         if self.stage == "confirm":
             if say.is_yes(text):
                 return self.file() if self.consent else self.last
             if say.is_okay(text):
                 return self.file() if self.consent == "asked" else self.aside("Is that a yes?")
-        return self.take_facts(raw, text)
+        reply = self.take_facts(raw, text)
+        return f"{answer} {reply}" if answer else reply
 
-    def goodbye(self):
+    def tells(self, text):
+        """Whether the sentence holds a fact, not only a question or a pleasantry."""
         if self.item:
-            return self.aside("Nothing is filed yet.")
+            return bool(say.route_in(text, self.stage == "route") or CLUE.search(text))
+        about = say.LOSS.search(text) or re.search(
+            r"\b(?:have|has|had|find|found|seen|got|hand(?:ed)? in|turn(?:ed)? in|about) my\b", text
+        )
+        return bool(about and self.find_object(text))
+
+    def after_lookup(self, text):
+        """The caller has heard a status and may be done."""
+        if say.is_finished(text) or (
+            self.stage == "item" and (say.is_no(text) or say.is_enough(text))
+        ):
+            return self.goodbye(sure=True)
+        if self.stage == "item" and (say.is_okay(text) or say.is_yes(text)):
+            return "Say goodbye to finish, or tell me about something you lost."
+        return ""
+
+    def has_found_something(self, text):
+        """A finder stays a finder until something of their own is lost."""
+        own = say.LOSS.search(text) and re.search(r"\b(?:my|our)\b", text)
+        self.finder_calls = say.found_something(text) or (
+            self.finder_calls and not own and not say.RESTART.fullmatch(text)
+        )
+        return self.finder_calls
+
+    def cancel(self):
+        return self.say("cancelled", CANCELLED_NEXT if self.filed else CANCELLED)
+
+    def goodbye(self, sure):
+        """The first goodbye in the middle of a report gets a reminder. The next one ends the call."""
+        if self.item and not sure:
+            self.leaving = True
+            return self.aside(f"{'This one' if self.filed else 'Nothing'} is not filed yet.")
         self.ended = True
+        if self.item and not self.filed:
+            return "All right, nothing is filed. Goodbye."
+        if self.item:
+            return "All right. Your earlier report stays filed. Goodbye."
         return "Thank you for calling Lostline. Goodbye."
 
     def file(self):
@@ -336,43 +458,85 @@ class Call:
             self.session, self.source, self.label, self.route, self.notes, self.lead
         )
         self.filed += 1
-        ref = spoken(self.code) if self.source == "phone" else self.code[:4] + " " + self.code[4:]
         hint = " You can say repeat." if self.source == "phone" else ""
-        if self.also and self.source == "phone":
-            hint += f" For your {self.also}, say new report."
+        if self.waiting:
+            hint += f" For your {self.waiting[0]}, say new report."
         return self.say(
             "done",
-            f"Filed for staff review. Your reference is {ref}. Keep it for the transit desk.{hint}",
+            f"Filed for staff review. Your reference is {self.spell(self.code)}. "
+            f"Keep it for the transit desk.{hint}",
         )
 
     def after_filing(self, raw, text):
-        if say.is_goodbye(text) or say.is_finished(text):
+        reference = f"Your reference is {self.spell(self.code)}."
+        if say.is_yes(text):
+            return self.last
+        refused = say.is_no(text) and not say.is_stop(text)
+        if refused or say.is_goodbye(text) or say.is_finished(text):
             self.ended = True
+            if self.cut_off:
+                return f"{reference} Goodbye."
             return "Keep your reference for the transit desk. Goodbye."
         if say.is_thanks(text):
             return "You’re welcome. Say repeat to hear the reference again, or goodbye to finish."
-        lost = say.LOSS.search(text) and self.find_object(text)
-        if say.NEW_REPORT.fullmatch(text) or lost:
-            if self.filed >= MAX_REPORTS:
-                return "That’s the limit of three reports for one call. Please call again for the next one."
-            first = self.code
-            self.reset("What else did you leave behind?")
-            if lost:
-                return "I’ll start a separate report. " + self.take_facts(raw, text)
-            return f"Your last reference was {spoken(first)}. {self.last}"
+        code = say.reference_in(text)
+        if code and code != self.code:
+            return self.lookup(code)
+        if say.NEW_REPORT.fullmatch(text) or self.names_next(text):
+            return self.next_report(raw, text)
         if (
-            say.reference_request(text) is not None
-            or say.reference_digits(text, loose=True) == self.code
+            code
+            or say.reference_request(text) is not None
+            or re.search(r"\b(?:is|was|has|have|did)\b.*\b(?:found|find|there|ready|news)\b", text)
         ):
-            return f"{self.lookup(self.code)} Your reference is {spoken(self.code)}."
-        return say.side_answer(text) or self.last
+            return f"{STATUS[self.reports.status(self.code)]} {reference}"
+        if answer := say.side_answer(text):
+            return f"{answer} {reference}"
+        if (
+            say.is_stop(text)
+            or say.is_wrong(text)
+            or CHANGE.search(text)
+            or FIX.search(text)
+            or DESCRIBES.search(text)
+            or say.route_in(text)
+            or say.colors_in(text)
+        ):
+            return f"{UNCHANGED} {reference}"
+        return f"Your report is filed. {reference} Say new report, repeat or goodbye."
+
+    def names_next(self, text):
+        """The caller goes on with another item: "I also lost my hat", "and now the wallet"."""
+        if say.LOSS.search(text):
+            return self.find_object(text)
+        found = nouns_in(text)
+        filler = (
+            r"(?:(?:ok|okay|and|now|then|next|also|for|please|yes|my|the|a|an|our|oh|what|about) )*"
+        )
+        return found and re.fullmatch(rf"{filler}(?:{SHADE}{COLOR} )?", text[: found[0][0]])
+
+    def next_report(self, raw, text):
+        if self.filed >= MAX_REPORTS:
+            return "That’s the limit of three reports for one call. Please call again for the next one."
+        first, route, waiting = self.code, self.route, self.waiting
+        start = f"Your last reference was {self.spell(first)}. "
+        found = None if say.NEW_REPORT.fullmatch(text) else self.names_next(text) and nouns_in(text)
+        named = found[0][2] if found else ""
+        if waiting and (not text or say.NEW_REPORT.fullmatch(text)):
+            named = waiting[0]
+        self.reset("What else did you leave behind?", [w for w in waiting if w != named])
+        if say.NEW_REPORT.fullmatch(text) and not named:
+            return start + self.last
+        if named in waiting:
+            # Things lost together were on the same route.
+            self.item, self.route = named, say.route_in(text) or route
+            return self.next_question(start)
+        return start + self.take_facts(raw, text)
 
     def after_cancel(self, raw, text):
         if say.RESTART.fullmatch(text) or say.NEW_REPORT.fullmatch(text):
             return self.reset(self.greeting)
         if say.is_goodbye(text) or say.is_finished(text):
-            self.ended = True
-            return "All right, nothing is filed. Goodbye."
+            return self.goodbye(sure=True)
         if say.is_no(text) or say.is_okay(text) or say.is_thanks(text):
             return self.last
         if BLOCKED.search(raw):
@@ -427,12 +591,12 @@ class Call:
     def statement(self, text, marked=False):
         """(item, color) when the sentence only names them: "no, it's a blue suitcase"."""
         # "A guitar" answers the question about a detail. "No, a guitar" corrects the item.
-        marked = (
-            marked
-            or self.stage not in ("detail", "retry")
-            or re.match(r"(?:no|nope|nah|not|i said)\b|.*\bmy \w", text)
-        )
+        asking_detail = self.stage in ("detail", "retry")
+        corrected = marked
+        marked = marked or not asking_detail
         its = re.match(r"(?:its|it is|it was|thats|that was)\b", text)
+        if cut := re.search(r"(?<=\w) (?:with|that has|which has|and it has)\b", text):
+            text = text[: cut.start()]
         current = "|".join(
             sorted(
                 {
@@ -466,7 +630,7 @@ class Call:
             return "", " and ".join(COLORS[c] for c in m.group("c", "d") if c)
         for start, end, kind in nouns_in(text):
             if end == len(text) and re.fullmatch(
-                rf"(?:(?:{SHADE}{COLOR}|and|small|big|large|little|old|new|leather) ?)*",
+                rf"(?:(?:{SHADE}{COLOR}|and|small|big|large|little|old|new|leather) )*+",
                 text[:start],
             ):
                 if not (marked or (its and kind in TYPES)):
@@ -474,35 +638,77 @@ class Call:
                 return kind, say.color_of(text, start, end, text[start:end])
         if marked and (bag := bag_in(text)) and len(text.split()) <= 3:
             return bag, ""
-        if owned and len(text.split()) <= 3 and (name := nickname("my " + text)):
-            return self.finder.guess(name) or name, " and ".join(say.colors_in(text))
+        # "My initials" is a detail. Only a plain correction brings in an unknown word.
+        if owned and corrected and not asking_detail and len(text.split()) <= 3:
+            if name := nickname("my " + text):
+                return self.finder.guess(name) or name, " and ".join(say.colors_in(text))
         return "", ""
+
+    @staticmethod
+    def parts(raw, text):
+        """The sentence cut where a correction starts: (offset, words, clauses)."""
+        found, at = [], 0
+        ends = [(m.start(), m.end()) for m in FIX.finditer(text)] + [(len(text), len(text))]
+        for end, following in ends:
+            clauses = [
+                text[max(a, at) : min(a + len(words), end)].strip()
+                for a, words in say.clauses(raw)
+                if a < end and a + len(words) > at
+            ]
+            if text[at:end].strip():
+                found.append((at, text[at:end], [c for c in clauses if c]))
+            at = following
+        return found
+
+    def second_item(self, text):
+        """Another lost thing in the same call, as (start, item). It waits for its own report."""
+        m = SECOND.search(text)
+        if m and ALSO.search(m[0]) and (self.stage not in ("detail", "retry") or "too" in m[0]):
+            kind = nouns_in(m[0])[-1][2]
+        elif (m := ALSO_LOST.search(text)) and (found := self.find_object(text[m.start() :])):
+            kind = found[2]
+        else:
+            return None
+        return (m.start(), kind) if kind != self.item else None
 
     def take_facts(self, raw, text):
         """Read item, color, route and clue from a sentence, then ask the next question."""
         known, old = bool(self.item), (self.item, self.color, self.route)
         wondering = say.OTHER_QUESTION.match(text) and not say.LOSS.search(text)
-        parts, at = [], 0
-        for fix in FIX.finditer(text):
-            parts.append((at, text[at : fix.start()]))
-            at = fix.end()
-        parts.append((at, text[at:]))
-        clue, facts, prefix = "", False, ""
-        for offset, part in parts:
-            if not part.strip():
-                continue
-            done, piece = (
-                self.known_item_facts(raw, offset, part)
-                if self.item and known
-                else self.first_facts(raw, offset, part)
-            )
+        prefix = ""
+        if rides := re.findall(r"\b(bus|train|tram|metro|subway)\b", text):
+            self.vehicle = {"bus": "Bus", "tram": "Tram"}.get(rides[-1], "Line")
+        if known and (second := self.second_item(text)):
+            if second[1] not in self.waiting:
+                self.waiting.append(second[1])
+            raw = say.words_between(raw, 0, second[0])
+            text = norm(raw)
+            if not say.route_in(text, self.stage == "route"):
+                return self.aside(ONE_ITEM)
+            prefix = ONE_ITEM + " "
+        clue = aside = ""
+        facts = False
+        for offset, part, clauses in self.parts(raw, text):
+            if self.item and known:
+                marked = offset > 0 or bool(MARKER.search(text))
+                done, piece = self.known_facts(raw, offset, part, clauses, marked)
+                if not done and len(part.split()) >= 3 and DESCRIBES.search(part):
+                    aside = self.quote(raw, offset, part)
+            else:
+                done, piece = self.first_facts(raw, offset, part, clauses)
             facts = facts or done
             clue = piece or clue
         if not self.item:
             return self.ask_item(text, clue)
-        if self.also and not known:
+        if self.waiting and not known:
             prefix = f"One item per report, so let’s start with your {self.item}. "
+        if old[0] and old[0] != self.item:
+            prefix = f"All right, your {self.item} instead. "
+        unsure = say.route_choice(text)
+        if unsure:
+            self.route = ""
         changed = old != (self.item, self.color, self.route)
+        clue = clue or (aside if facts else "")
         if known and not facts:
             handled = self.without_facts(raw, text, wondering)
             if handled is not None:
@@ -512,22 +718,33 @@ class Call:
             self.tries = 0
         if clue and clue not in self.clues:
             self.clues.append(clue)
+        if unsure:
+            return self.say(
+                "route", f"Was it {' or '.join(unsure)}? You can also say skip.", prefix
+            )
         if known and clue and not changed and self.stage == "confirm":
             prefix = "I’ll add that. "
         return self.next_question(prefix, changed)
 
-    def first_facts(self, raw, offset, part):
+    def first_facts(self, raw, offset, part, clauses):
         """A sentence before the item is known, or a later part of the same sentence."""
         if route := say.route_in(part):
-            self.route = route
+            self.route = self.numbered(route)
         if self.item:  # a correction in the same breath
-            item, color = self.statement(say.without_routes(part))
+            item, color = self.restated(clauses, marked=True)
             self.replace(item, color)
             return bool(item or color or route), ""
         found = self.find_object(part)
         plain = say.without_routes(part)
         bag = bag_in(plain) if not found else None
-        if not found and bag is None:
+        if (
+            say.is_enough(plain)
+            or say.is_finished(plain)
+            or say.is_okay(plain)
+            or say.is_yes(plain)
+        ):
+            pass
+        elif not found and bag is None:
             name = nickname(plain, second_try=self.tries > 0) if not say.LOSS.search(plain) else ""
             if (
                 not name
@@ -544,16 +761,43 @@ class Call:
             found = self.locate(part, name)
         if not found:
             if bag == "" and (m := re.search(r"\b(?:bag|pack)s?\b", part)):
-                self.color = say.color_of(part, m.start(), m.end(), "bag") or self.color
+                self.color = (
+                    say.color_of(part, m.start(), m.end(), "bag")
+                    or say.color_nearby(part, m.end(), clauses)
+                    or self.color
+                )
                 return False, self.tail(raw, offset, part, m.end())
             self.color = self.statement(plain)[1] or self.color
             return False, ""
         start, end, self.item = found
-        self.color = say.color_of(part, start, end, part[start:end]) or self.color
-        if second := re.match(rf" and (?:my |a |an |the )?(?:{COLOR} )?", part[end:]):
-            others = [n for n in nouns_in(part) if n[0] == end + second.end()]
-            self.also = others[0][2] if others else ""
+        self.color = (
+            say.color_of(part, start, end, part[start:end])
+            or say.color_nearby(part, end, clauses)
+            or self.color
+        )
+        at = end
+        for a, b, kind in nouns_in(part):
+            if (
+                a > at
+                and NEXT_THING.fullmatch(part[at:a])
+                and not re.match(r" (?:was|were|is|are|has|had|in)\b", part[b:])
+            ):
+                self.waiting.append(kind)
+                at = b
+        # A later clause may correct the first one: "a wallet, no, a purse, a red purse".
+        if any(re.match(r"no\b|not\b", c) for c in clauses):
+            self.replace(*self.restated(clauses, marked=True))
         return True, self.tail(raw, offset, part, end)
+
+    def restated(self, clauses, marked):
+        """(item, color) from the clauses that only name them. The last one wins."""
+        item = color = ""
+        for clause in clauses:
+            named, shade = self.statement(say.without_routes(clause), marked)
+            if named and item and named != item:
+                color = ""
+            item, color = named or item, shade or color
+        return item, color
 
     def tail(self, raw, offset, part, end):
         """The mark in a one-breath report: "... on Line 2 with a guitar pin on the flap"."""
@@ -578,59 +822,68 @@ class Call:
             return ""
         return say.words_between(raw, offset + start, offset + stop)
 
-    def known_item_facts(self, raw, offset, part):
+    def known_facts(self, raw, offset, part, clauses, marked):
         """Later turns. A mark's color must never overwrite the color of its item."""
         answering = self.stage in ("route", "confirm")
         route = say.route_in(part, answering)
-        if (
-            not route
-            and answering
-            and (m := say.BARE_NUMBER.search(say.NOT_NUMBER.sub(" ", part).strip()))
-        ):
-            self.route = self.numbered(say.number(m["n"]))
-            return True, ""
-        plain = say.without_routes(part, answering) if route else part.strip()
-        item, color = self.statement(plain, marked=offset > 0)
-        lost = say.LOSS.search(plain)
-        inside = re.search(
-            rf"\b(?:inside|in it|on it|in there|in (?:the|my) (?:bag|{re.escape(self.item)}))\b",
-            plain,
-        )
-        found = self.find_object(part) if lost and not inside and not item else None
-        if found and re.search(r"\b(?:my|a|an|the|our)\b", part[: found[0]]):
-            item = found[2]
-            color = say.color_of(part, found[0], found[1], part[found[0] : found[1]])
+        if not route and answering:
+            bare = say.NOT_NUMBER.sub(" ", part).strip()
+            m = say.BARE_NUMBER.search(bare)
+            if self.stage == "route":
+                m = m or say.LAST_NUMBER.search(bare)
+            if m:
+                self.route = self.numbered("#" + say.number(m["n"]))
+                return True, ""
+        item, color = self.restated(clauses, marked)
+        if self.stage == "route" and self.color and not marked and say.COLORED_ONE.fullmatch(part):
+            color = ""  # "The red one" names a line
+        if not item and (lost := self.lost_instead(part)):
+            item, color = lost
         self.replace(item, color)
         if route:
-            self.route = route
+            self.route = self.numbered(route)
         if item or color:
-            return True, self.tail(raw, offset, part, found[1]) if found else ""
+            return True, self.tail(raw, offset, part, 0)
         if route:
-            rest = re.sub(
-                r"\b(?:no|yes|it|its|was|is|i|the|on|and|think|maybe|line|bus|not|to|take|took|be|should|probably|number)\b",
-                " ",
-                plain,
-            )
-            return True, self.quote(raw, offset, part) if len(rest.split()) >= 2 else ""
+            plain = say.without_routes(part, answering)
+            return True, self.quote(raw, offset, part) if DESCRIBES.search(plain) else ""
         return False, ""
 
-    def numbered(self, value):
-        """A bare number keeps the kind of route already named, or one that exists."""
-        kind = self.route.split()[0] if self.route and self.route != "Unknown" else ""
+    @staticmethod
+    def lost_instead(part):
+        """(item, color) after "I lost my": another object, not a word from the story."""
+        for loss in say.LOSS.finditer(part):
+            rest = part[loss.end() :]
+            if STORY.search(part[: loss.start()]) or loss[0] in ("missing", "looking for"):
+                continue
+            if re.search(r"\b(?:inside|in it|on it|in there|in (?:the|my) \w+)\b", rest):
+                continue
+            for start, end, kind in nouns_in(rest):
+                if re.fullmatch(OWN_WORDS, rest[:start]) and re.search(
+                    r"\b(?:my|our|a|an|the)\b", rest[:start]
+                ):
+                    return kind, say.color_of(rest, start, end, rest[start:end])
+                break
+        return None
+
+    def numbered(self, route):
+        """A bare number, "#38", keeps the kind of route already named or one that exists."""
+        if not route.startswith("#"):
+            return route
+        value = route[1:]
+        kind = self.route.split()[0] if self.route and self.route != "Unknown" else self.vehicle
+        if f"Bus {value}" in self.finder.routes and f"Line {value}" not in self.finder.routes:
+            kind = kind if self.vehicle else "Bus"
         if not kind:
-            kind = (
-                "Bus"
-                if f"Line {value}" not in self.finder.routes
-                and f"Bus {value}" in self.finder.routes
-                else "Line"
-            )
+            high = int(re.match(r"\d+", value)[0]) > 10
+            kind = "Bus" if high else "Line"
         return f"{kind} {value}"
 
     def replace(self, item, color):
         if item and item != self.item:
             if self.item:
                 self.color, self.clues = "", []
-            self.item, self.also = item, ""
+            self.item = item
         if color:
             self.color = color
 
@@ -667,25 +920,22 @@ class Call:
         if self.stage == "confirm":
             if say.is_wrong(text):
                 return f"I have your {self.label} {self.place}. What should I change? You can also say cancel."
-            added = say.words_between(raw, 0)
-            also = [n for n in nouns_in(text) if n[2] != self.item]
-            if (
-                re.match(r"(?:and|also|plus)\b", text)
-                and also
-                and re.search(r"\btoo\b|\balso\b|\bas well\b", text)
-            ):
-                self.also = also[0][2]
-                return self.aside("One item per report. After this one, you can say new report.")
-            if len(text.split()) >= 3 and DESCRIBES.search(text) and not wondering and added:
+            asked_to_add = REQUEST_TO_ADD.match(text)
+            wondering = wondering and not asked_to_add
+            if len(text.split()) >= 3 and DESCRIBES.search(text) and not wondering:
                 return None
+            if wondering:
+                return self.aside("I can’t answer that one, but staff can.")
             return (
                 f"I still have your {self.label} {self.place}. Say yes to file that, no to cancel, "
                 "or tell me the right item, color or route."
             )
+        if say.is_misheard(text):
+            return f"I have your {self.label} {self.place}. What should I change?"
         if m := say.BARE_NUMBER.search(text):
             if self.route != "Unknown":
                 return self.aside(f"I have {self.route}.")
-            self.route = self.numbered(say.number(m["n"]))
+            self.route = self.numbered("#" + say.number(m["n"]))
             return self.next_question(changed=True)
         if say.is_enough(text) or say.is_no(text):
             self.skipped = True
@@ -711,7 +961,7 @@ class Call:
             return self.next_question("I’ll note the route as unknown. ")
         hint = (
             "Our lines go by number"
-            if say.COLORED_LINE.search(text)
+            if say.COLORED_LINE.search(text) or say.COLORED_ONE.fullmatch(text)
             else "I didn’t catch the route"
         )
         return self.say("route", f"{hint}. Say it like Line 2 or Bus 12, or say skip.")
@@ -756,5 +1006,7 @@ class Call:
             "I have a possible match. Staff will need to verify it."
             if self.lead
             else "I couldn’t narrow it down safely. I can log it for a manual search."
+            if self.color or self.clues
+            else "I can log it for a manual search. Its color or a mark would help staff find it."
         )
         return self.say("confirm", f"{reason} {QUESTION} {self.label} {self.place}?", prefix)

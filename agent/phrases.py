@@ -1,6 +1,7 @@
 """What a caller means: pure functions over recognized speech, with no state and no model."""
 
 import re
+import unicodedata
 
 COLORS = {
     "navy blue": "blue",
@@ -18,24 +19,35 @@ SHADE = "(?:dark |light |bright |pale |deep )?"
 
 # --- text -----------------------------------------------------------------------------
 
-HESITATION = re.compile(r"\b(?:u+h+|u+m+|uhm|erm?|h+m+)\b[,.…]*\s*", re.I)
+HESITATION = re.compile(r"\b(?:[Uu]+h+|[Uu]+m+|[Uu]hm|[Ee]rm?|[Hh]+m+|[Mm]m+)\b[,.…]*\s*")
+HUMMED_YES = re.compile(r"\b(?:uh[ -]?huh|m+[ -]?h+m+)\b", re.I)
+HUMMED_NO = re.compile(r"\b(?:nuh[ -]uh|uh[ -]uh)\b", re.I)
 WORD = re.compile(r"[#'’]*[A-Za-z0-9#][A-Za-z0-9#'’]*")
 
 
+def plain(text):
+    """Letters without accents, one for one, so that positions stay the same."""
+    if text.isascii():
+        return text
+    bases = (unicodedata.normalize("NFKD", c)[0] for c in text)
+    return "".join(b if b.isascii() else c for b, c in zip(bases, text))
+
+
 def norm(text):
-    text = text.lower().replace("’", "'").replace("'", "")
+    text = plain(text).lower().replace("’", "'").replace("'", "")
     return " ".join(re.sub(r"[^a-z0-9# ]", " ", text).split())
 
 
 def tidy(raw):
     """Drop hesitation sounds and characters that cannot be encoded. Keep everything else."""
-    raw = raw.encode("utf-8", "ignore").decode()
+    raw = unicodedata.normalize("NFC", raw.encode("utf-8", "ignore").decode())
+    raw = HUMMED_NO.sub("no", HUMMED_YES.sub("mhm", raw))
     return " ".join(HESITATION.sub("", raw).split())
 
 
 def words_between(raw, start, end=None):
     """The caller's own spelling for characters start:end of norm(raw)."""
-    text, spans = norm(raw), [m.span() for m in WORD.finditer(raw)]
+    text, spans = norm(raw), [m.span() for m in WORD.finditer(plain(raw))]
     end = len(text) if end is None else end
     first, last = len(text[:start].split()), len(text[:end].split())
     if first >= last or last > len(spans):
@@ -43,38 +55,70 @@ def words_between(raw, start, end=None):
     return raw[spans[first][0] : spans[last - 1][1]]
 
 
+def clauses(raw):
+    """norm(raw) cut at the punctuation, as (offset, words)."""
+    found, at = [], 0
+    for piece in re.split(r"[,.;:!?]+|\s[-–—]+\s", plain(raw)):
+        if words := norm(piece):
+            found.append((at, words))
+            at += len(words) + 1
+    return found
+
+
 def choice(*phrases):
     return "(?:" + "|".join(phrases) + ")"
 
 
-def spoken_only(core, extra, lead=""):
-    """A whole utterance made of known phrases, at least one of them from `core`."""
-    any_phrase = choice(core, extra) if extra else core
-    whole = re.compile(rf"{lead}{any_phrase}(?: {any_phrase})*")
-    needed = re.compile(rf"\b{core}\b")
-    return lambda text: bool(whole.fullmatch(text) and needed.search(text))
+LEAD = r"(?:(?:oh|well|so|like|wait|actually|hey|hi|hello) )*"
+_LEAD = re.compile(LEAD)
+LONGEST = 9  # words in one known phrase
+
+
+def spoken_only(core, extra):
+    """A whole utterance made of known phrases, at least one of them from `core`.
+
+    Every position is tried once. One expression for the whole line would try every way
+    to split it, and a long "bye bye bye" would stall all calls."""
+    phrase, needed = re.compile(choice(core, extra)), re.compile(rf"\b{core}\b")
+
+    def read(text):
+        if not needed.search(text):
+            return False
+        words = text[_LEAD.match(text).end() :].split()
+        reached = {0}
+        for start in range(len(words)):
+            if start in reached:
+                ends = range(start + 1, min(start + LONGEST, len(words)) + 1)
+                reached.update(e for e in ends if phrase.fullmatch(" ".join(words[start:e])))
+        return len(words) in reached
+
+    return read
 
 
 # --- yes, no and everything between -----------------------------------------------------
 
-LEAD = r"(?:(?:oh|well|so|like|wait|actually|hey|hi|hello) )*"
 POLITE = choice("please", "thanks", "thank you", "so much", "very much", "sorry", "mira")
 IT = "(?: it| that| this| one| anything| the report| a report| my report| the claim)?"
 
 # Consent is a closed list. Anything else, such as "yes, but not today", asks again.
-is_yes = spoken_only(
+_CLEAR_YES = choice(
+    "yes",
+    "yeah",
+    "yep",
+    "yup",
+    "yea",
+    "mhm",
+    "sure thing",
+    "sure",
+    "absolutely",
+    "definitely",
+    "certainly",
+    "of course",
+)
+_FILE = "(?:file|submit|log|send) (?:it|that|this|one|the report|a report|my report)"
+_agrees = spoken_only(
     choice(
-        "yes",
-        "yeah",
-        "yep",
-        "yup",
-        "yea",
-        "sure thing",
-        "sure",
-        "absolutely",
-        "definitely",
-        "certainly",
-        "of course",
+        _CLEAR_YES,
         "please do",
         "please",
         "go ahead",
@@ -91,17 +135,57 @@ is_yes = spoken_only(
         "that is (?:right|correct)",
         "(?:that |it |this )?sounds (?:good|great|fine|perfect|right|lovely)",
         "that (?:would|will) be (?:good|great|fine|perfect|lovely|nice|helpful)",
-        "(?:file|submit|log|send|make) (?:it|that|this|one|the report|a report|my report)",
+        _FILE,
+        "make (?:the|a|my) report",
+        rf"(?:id like to|i would like to|i want to|i want you to|lets) {_FILE}",
         "you (?:can|may|should)",
-        "id like that",
-        "mhm",
-        "uh huh",
+        "(?:id|i would) like that",
     ),
     choice(
-        "and", "then", "now", "just", "for me", "ok", "okay", "great", "perfect", "it is", POLITE
+        "and",
+        "then",
+        "now",
+        "just",
+        "for me",
+        "ok",
+        "okay",
+        "alright",
+        "all right",
+        "fine",
+        "good",
+        "great",
+        "perfect",
+        "it is",
+        "oh",
+        "dear",
+        "maam",
+        "sir",
+        "go",
+        "do that",
+        "obviously",
+        "why not",
+        "no problem",
+        "im back",
+        "that works",
+        "i (?:suppose|guess)(?: so)?",
+        "thats (?:all|it|everything|fine|good|great|ok|okay|alright|perfect)",
+        "a lot",
+        "for (?:your|the) help",
+        "(?:good ?)?bye",
+        "have a (?:good|nice|great|lovely) (?:day|one|evening|night)",
+        POLITE,
     ),
-    LEAD,
 )
+
+
+def is_yes(text):
+    """ "Actually, make it" and "sorry, please" are corrections that were cut off."""
+    if not _agrees(text):
+        return False
+    halting = re.search(r"\b(?:actually|wait|sorry)\b", text)
+    return not halting or bool(re.search(rf"\b{_CLEAR_YES}\b", text))
+
+
 # "Okay" also means "I heard you", so it only answers a question that was just asked.
 is_okay = spoken_only(
     choice(
@@ -116,13 +200,18 @@ is_okay = spoken_only(
         "cool",
         "right",
         "perfect",
+        "why not",
+        "got it",
     ),
     choice("then", POLITE),
-    LEAD,
 )
 _STOP = choice(
-    rf"cancel{IT}",
+    rf"(?:(?:id|i would) like to |i want to |lets |just |can you |can we )*cancel{IT}",
     rf"stop{IT}",
+    "leave it",
+    "no need",
+    "(?:dont|do not) bother",
+    "i(?:ve| have)? changed my mind",
     "never mind",
     "nevermind",
     "forget (?:it|that|about it)",
@@ -142,14 +231,31 @@ _NO = choice(
     "i would rather not",
     "(?:of course|absolutely|definitely|certainly) not",
 )
-is_stop = spoken_only(_STOP, choice(_NO, "just", "at all", POLITE), LEAD)
-is_no = spoken_only(choice(_STOP, _NO), choice("just", "at all", "i do", POLITE), LEAD)
+_REFUSING = choice(
+    "just", "at all", "you know what", "what", "thats (?:ok|okay|fine|alright|all right)", POLITE
+)
+is_stop = spoken_only(_STOP, choice(_NO, _REFUSING))
+is_no = spoken_only(choice(_STOP, _NO), choice("i do", _REFUSING))
+# A refusal with a reason behind it: "don't file it, I'll come in person".
+REFUSAL = re.compile(
+    LEAD + r"(?:(?:no|nope|nah|please|just|sorry|you know what) )*"
+    r"(?:(?:dont|do not) (?:file|submit|log|send|bother)|cancel|forget (?:it|that|about)|never ?mind|"
+    r"leave it|i(?:ve| have)? changed my mind|ill (?:come|go|call back|check))\b"
+)
+GOT_IT_BACK = re.compile(
+    r"\b(?:i|ive|we|weve)(?: just| have| already| actually)* found (?:it|them|my \w+)\b|"
+    r"\b(?:it|they) (?:just )?turned up\b"
+)
 
 _ENOUGH = choice(
     rf"(?:id like to |lets |can i |can we |i want to |ill |just )?(?:skip|pass){IT}(?: (?:question|detail|part|step))?",
     "unknown",
+    "dunno",
     "(?:im |i am )?not sure",
-    "i (?:dont|do not) (?:know|remember|recall)",
+    "i (?:really |honestly )?(?:dont|do not) (?:really )?(?:know|remember|recall)",
+    "i (?:cant|cannot|couldnt) (?:say|tell)",
+    "not that i (?:can think of|know of|know|remember|recall)",
+    "(?:theres |there is )?nothing (?:special|unusual|particular)(?: about it| on it)?",
     "(?:i )?(?:cant|cannot) (?:remember|recall|think of (?:any|anything|one)(?: else)?)",
     "(?:i have |ive |ive got )?no (?:idea|clue)",
     "nothing(?: else| special| really| more| comes to mind| i can think of)*",
@@ -166,7 +272,6 @@ _ENOUGH = choice(
 is_enough = spoken_only(
     choice(_ENOUGH, _NO),
     choice("just", "now", "anyway", "anymore", "then", "about it", POLITE),
-    LEAD,
 )
 NO_ROUTE = re.compile(
     r"\b(?:(?:dont|cant|cannot|didnt|not|never)(?: really| quite)? (?:know|remember|recall|sure|certain|notice\w*)|"
@@ -175,6 +280,11 @@ NO_ROUTE = re.compile(
 is_wrong = re.compile(
     r"\b(?:wrong|mistake|mistaken|incorrect|error|not (?:right|correct|quite right|mine|my \w+)|isnt (?:right|correct|mine))\b"
 ).search
+# At the question about a detail, "a wrong label" would be a detail.
+is_misheard = re.compile(
+    r"\b(?:you (?:got|have|heard|misheard)\b.*\b(?:wrong|me)|(?:thats|that is|this is|the (?:line|bus|route|item|color) is) "
+    r"(?:wrong|not right|not correct|incorrect|a mistake))\b"
+).search
 is_hold = re.compile(
     LEAD + r"(?:(?:yes|yeah|no|ok|okay|please|just|sorry|can you|could you) )*"
     r"(?:wait|hold on|hang on|bear with me|(?:give me |just )?(?:a|one) (?:second|sec|moment|minute)|"
@@ -182,7 +292,7 @@ is_hold = re.compile(
     r"(?: (?:please|a|one|just|for|second|sec|moment|minute|there|let me \w+.*))*"
 ).fullmatch
 _AGAIN = r"(?:that|it|this|you|the (?:number|reference|question|code|digits)|my (?:number|reference|code))"
-is_repeat = re.compile(
+_repeats = re.compile(
     LEAD + r"(?:(?:sorry|pardon|excuse me|can you|could you|would you|please|yes|ok|okay|what|"
     rf"i didnt (?:hear|catch|get) {_AGAIN}) )*"
     rf"(?:repeat(?: {_AGAIN})?|say {_AGAIN} again|read {_AGAIN} (?:again|back)|again|one more time|"
@@ -190,19 +300,28 @@ is_repeat = re.compile(
     rf"i didnt (?:hear|catch|get) {_AGAIN})"
     r"(?: (?:please|again|one more time|once more|thanks|thank you))*"
 ).fullmatch
+
+
+def is_repeat(text):
+    return bool(_repeats(text)) and text != "like what"
+
+
 RESTART = re.compile(
     LEAD
     + r"(?:please |can (?:we|i|you) |lets )*(?:start over|start again|restart|reset|begin again)(?: please)?"
 )
 NEW_REPORT = re.compile(
     LEAD
-    + r"(?:please |yes |can (?:we|i) |i (?:want|need|would like) to |id like to |lets |make |file |start )*"
-    r"(?:(?:a )?new report|(?:another|a second) (?:report|item|one|thing)|something else)(?: please| too)?"
+    + r"(?:(?:please|yes|yeah|no|ok|okay|and|now|then|can (?:we|i)|could i|i (?:want|need|would like) to|id like to|"
+    r"i have|lets|make|file|start|report|open|do) )*"
+    r"(?:(?:a )?new report|(?:another|a second|one more) (?:report|item|one|thing)|something else)(?: please| too)*"
 )
 _BYE = choice(
     "(?:good ?)?bye(?: now)?",
     "bye bye",
-    "see you",
+    "see you(?: later| soon)?",
+    "take care",
+    "talk to you later",
     "have a (?:good|nice|great|lovely) (?:day|one|evening|night)",
 )
 _CLOSING = choice(
@@ -214,7 +333,17 @@ _CLOSING = choice(
     "wonderful",
     "awesome",
     "no",
-    "thats (?:all|it|everything)",
+    "alright",
+    "all right",
+    "fine",
+    "got it",
+    "then",
+    "cheers",
+    "for now",
+    "i (?:have to|have got to|gotta|got to|need to|must) (?:go|run|leave)",
+    "thats (?:all|it|everything)(?: i (?:need|needed|wanted|have))?",
+    "(?:im|i am) (?:done|finished|all set|all good)",
+    "all (?:set|good|done)",
     "that is all",
     "for (?:your|the) help",
     "a lot",
@@ -222,36 +351,59 @@ _CLOSING = choice(
     "and",
     POLITE,
 )
-is_goodbye = spoken_only(_BYE, _CLOSING, LEAD)
-is_thanks = spoken_only(choice("thanks", "thank you"), _CLOSING, LEAD)
+is_goodbye = spoken_only(_BYE, _CLOSING)
+is_thanks = spoken_only(choice("thanks", "thank you"), _CLOSING)
 is_finished = spoken_only(
-    choice("thats (?:all|it|everything)", "that is all", "no thanks", "no thank you"),
+    choice(
+        "thats (?:all|it|everything)",
+        "that is all",
+        "that will be all",
+        "no thanks",
+        "no thank you",
+        "nothing else",
+        "(?:im|i am) (?:done|finished|all set|all good|good)",
+        "all (?:set|done)",
+    ),
     _CLOSING,
-    LEAD,
 )
 
 # --- side questions ---------------------------------------------------------------------
 
 LOSS = re.compile(
     r"\b(?:lost|left(?! (?:side|ear|strap|cup|hand|one|pocket|wheel|earcup|earpiece|earphone|corner|shoulder|handle)\b)|"
-    r"forgot|forgotten|misplaced|dropped|losing|leaving|missing|(?:cant|cannot|couldnt|can not) find|looking for|"
-    r"havent found|found my)\b"
+    r"forgot(?! to\b)|forgotten|misplaced|dropped|losing|leaving|missing|stolen|stole|(?:cant|cannot|couldnt|can not) find|"
+    r"looking for|havent found|found my)\b"
 )
-_PERSON = (
+PERSON = (
     "child|children|son|daughter|kid|kids|baby|toddler|boy|girl|husband|wife|mother|mom|mum|father|dad|"
     "brother|sister|grandmother|grandfather|grandma|grandpa|grandson|granddaughter|friend"
 )
-_URGENT = "please hang up and call emergency services, or speak to station staff right away."
+_EMERGENCY = re.compile(
+    rf"\b(?:lost|left|cant find|cannot find|missing|looking for) (?:my |our |a |the )?(?:\w+ )?(?:{PERSON})"
+    r"(?: (?:on|in|at|near|and|is|was|from|somewhere|please|today|he|she|they|hes|shes)\b|$)|"
+    rf"\bmy (?:{PERSON}) is (?:missing|lost|gone)\b|\b(?:someone|somebody|i) (?:is |am |was |got )?(?:hurt|injured|bleeding)\b|"
+    r"\bthis is an emergency\b|\b(?:need|call) (?:an ambulance|the police)\b"
+)
+_ABOUT_PERSON = re.compile(
+    rf"^(?:(?:no|yes|oh|its|it is|hes|shes|he is|she is|i mean|i said) )*(?:my|our) (?:(?:little|older|younger|big|own) )?"
+    rf"(?:{PERSON})(?! (?:has|had|gave|lost|left|forgot|dropped|said|told|bought|made|works|was wearing)\b)\b"
+)
+EMERGENCY = (
+    "If a person is missing or needs help, please hang up and call emergency services, "
+    "or speak to station staff right away. I can only take reports about things."
+)
+
+
+def is_emergency(text):
+    return bool(_EMERGENCY.search(text))
+
+
+def about_person(text):
+    """ "My son, he's six" is no item. "My son's bag" is one."""
+    return bool(_ABOUT_PERSON.search(text))
+
+
 ASIDES = [
-    (
-        re.compile(
-            rf"\b(?:lost|left|cant find|cannot find|missing|looking for) (?:my |our |a |the )?(?:\w+ )?(?:{_PERSON})"
-            r"(?: (?:on|in|at|near|and|is|was|at|from|somewhere|please|today|he|she|they)\b|$)|"
-            rf"\bmy (?:{_PERSON}) is (?:missing|lost|gone)\b|\b(?:someone|somebody|i) (?:is |am |was |got )?(?:hurt|injured|bleeding)\b|"
-            r"\bthis is an emergency\b|\b(?:need|call) (?:an ambulance|the police)\b"
-        ),
-        "If a person is missing or needs help, " + _URGENT,
-    ),
     (
         re.compile(
             r"\b(?:are|is) (?:you|this) (?:really |actually |just )?(?:an? )?(?:real |actual |live )?"
@@ -277,9 +429,35 @@ ASIDES = [
     ),
     (
         re.compile(
-            r"\bwhy (?:do|are|would|did|does|is|should)\b.*\b(?:need|want|ask|asking|know|matter|important|that|this)\b|^why(?: not)?$|\bwhat (?:do you need|is) (?:that|it|this) for\b"
+            r"\bwhy (?:do|are|would|did|does|is|should)\b.*\b(?:need|want|ask|asking|know|matter|important|that|this)\b|^why$|\bwhat (?:do you need|is) (?:that|it|this) for\b"
         ),
         "Your own detail helps staff tell your item from a similar one. I never read out what they have on record.",
+    ),
+    (
+        re.compile(
+            r"\b(?:is there|is it|is this|does it|do i|will i|what does)\b.*\b(?:fee|cost|charge|free|pay|price)\b|\bhow much\b"
+        ),
+        "Filing a report is free.",
+    ),
+    (
+        re.compile(
+            r"\bwhat (?:happens|will happen|is next|comes next)\b|\bwhats next\b|\bwhat does (?:file|filing|that|it|this) mean\b|"
+            r"\bwhat is an? (?:report|manual search|reference)\b|\bwho (?:will |can |is going to |gets to )?(?:sees?|reads?|gets?)\b"
+        ),
+        "Desk staff read your report, compare it with the items they hold and decide.",
+    ),
+    (
+        re.compile(
+            r"\b(?:did|has|have|was|is|were) (?:any\w*|some\w*|it|they|my \w+|the \w+)(?: \w+)? (?:hand|turn|bring|found|find|handed|turned|brought|there)\b|"
+            r"\bdo you (?:guys )?have (?:it|my)\b|\bhave you (?:got|found|seen) (?:it|my)\b|\b(?:will|can) i get it back\b"
+        ),
+        "I can’t say what the desk holds. Staff will compare your report with it.",
+    ),
+    (
+        re.compile(
+            r"^(?:(?:such as|like) what|what do you mean|for example|(?:what|which) (?:kind|sort) of (?:detail|mark|thing|feature)s?)\b"
+        ),
+        "For example, a name tag, a scratch or something in a pocket.",
     ),
     (
         re.compile(
@@ -311,7 +489,10 @@ ASIDES = [
     ),
 ]
 FOUND = re.compile(
-    r"\b(?:i|we|ive|weve)(?: just| also| have)? found (?!out\b|my\b|it\b)|\b(?:someone|somebody)(?: else)?(?: has| have)? (?:left|forgot|lost|dropped)\b"
+    r"\b(?:i|we|ive|weve)(?: just| also| have)* (?:found|picked up) (?!out\b|my\b|it\b|them\b)|"
+    r"\b(?:someone|somebody)(?: else)?(?: has| have)? (?:left|forgot|lost|dropped)\b|"
+    r"\b(?:hand|turn|give|bring) (?:(?:it|this|that|them|(?:an?|the) \w+) )?(?:in|back)\b|"
+    r"\b(?:an?|the) \w+ (?:that )?i (?:just )?found\b|\b(?:isnt|not|is not) mine\b"
 )
 FOUND_REPLY = (
     "Thank you. Please hand it to the driver or the transit desk. "
@@ -330,7 +511,9 @@ def side_answer(text):
 
 def found_something(text):
     return bool(FOUND.search(text)) and not re.search(
-        r"\b(?:lost|left|forgot|misplaced|dropped) (?:my|our|mine)\b", text
+        r"\b(?:lost|left|forgot|misplaced|dropped|hand(?:ed)? in|turn(?:ed)? in) (?:my|our|mine)\b|"
+        r"^(?:did|has|have|was|is|were|can) ",
+        text,
     )
 
 
@@ -340,9 +523,10 @@ _DIGIT = dict(zip("zero one two three four five six seven eight nine".split(), "
 _DIGIT["oh"] = "0"
 _BEFORE_DIGITS = set(
     "ok okay yes yeah sure sorry no its it is was the my number reference report code here so well and then "
-    "thats hi hello again i said think goes".split()
+    "thats hi hello hey mira there again i said think goes".split()
 )
-_AFTER_DIGITS = set("please thanks thank you so much ok okay thats it".split())
+_AFTER_DIGITS = set("please thanks thank you so much ok okay thats it and then".split())
+_BETWEEN_DIGITS = {"and", "then", "dash", "hyphen"}
 _REQUEST = re.compile(
     r"\b(?:check(?:ing)?|status|update|about|look up|look into|follow(?:ing)? up|news|heard|happen\w*|have|got|is)\b"
     r"(?: \w+){0,4}? (?:report|reference|status|claim)"
@@ -351,10 +535,36 @@ _REQUEST = re.compile(
     + "|".join(_DIGIT)
     + r"|please)\b)"
 )
-_NEW = re.compile(r"\b(?:file|make|start|submit|open|create|new) (?:an? )?(?:new )?report\b")
+# "I have to report a stolen wallet" is a new report, not a question about one.
+WANTS_REPORT = re.compile(
+    r"\b(?:file|make|start|submit|open|create|new) (?:an? )?(?:new )?report\b|"
+    r"\b(?:to|i|can|and|you|we) report\b(?! (?:status|number|code)\b)"
+)
+_ALREADY = re.compile(
+    r"\b(?:i|ive|we|weve)(?: already| have| just| had)* (?:reported (?:it|this|that|them|my|a|the)|"
+    r"(?:filed|made|submitted|opened) (?:it|an? (?:report|claim|case)|my (?:report|claim|case))|"
+    r"called (?:yesterday|earlier|before|last|on|about))\b|"
+    r"\b(?:any|some) (?:news|updates?)\b|\b(?:for|like|want|need|get) (?:an|the|some) (?:update|status)\b|"
+    r"^(?:please )?(?:an )?update(?: please)?$"
+)
+NO_REFERENCE = re.compile(
+    r"\b(?:dont|do not|didnt|did not|never|cant|cannot) (?:have|know|remember|find|got|get|recall|write|wrote|keep)\b|"
+    r"\b(?:lost|threw|forgot|deleted) (?:it|that|them|(?:the|my) (?:number|reference|code|paper|note))\b|"
+    r"\bno (?:reference|number)\b"
+)
+NO_REFERENCE_REPLY = (
+    "I can’t look a report up without its reference, but the transit desk can help in person. "
+    "If it isn’t reported yet, what did you lose?"
+)
+_ABOUT_REFERENCE = re.compile(
+    r"\b(?:report|reference|ticket|code|digits?|number|status|update|case|claim|check|look up)\b"
+)
+_OTHER_NUMBER = re.compile(
+    r"\b(?:phone|call|text|card|account|passport|license|licence|id|zip|mobile|cell)\b"
+)
 
 
-def _digits(words):
+def _digits(words, joined=False):
     out, times = "", 1
     for word in words:
         if word in ("double", "triple"):
@@ -363,7 +573,7 @@ def _digits(words):
             out, times = out + word * times, 1
         elif word in _DIGIT:
             out, times = out + _DIGIT[word] * times, 1
-        else:
+        elif not (joined and word in _BETWEEN_DIGITS):
             return ""
     return out
 
@@ -383,12 +593,33 @@ def reference_digits(text, loose=False):
             words.pop(0)
         while words and words[-1] in _AFTER_DIGITS:
             words.pop()
-    return _digits(words)
+    return _digits(words, joined=loose)
+
+
+def reference_in(text, asked=False):
+    """A whole reference inside a sentence such as "can you check 2562 3406"."""
+    if len(code := reference_digits(text, loose=True)) == 8:
+        return code
+    if _OTHER_NUMBER.search(text) or not (asked or _ABOUT_REFERENCE.search(text)):
+        return ""
+    # Only one run of digits, so that a line or a date cannot join in.
+    runs, run = [], []
+    for word in [*text.split(), ""]:
+        if word.isdigit() or word in _DIGIT or run and word in _BETWEEN_DIGITS:
+            run.append(word)
+        elif run:
+            runs.append(_digits(run, joined=True))
+            run = []
+    whole = [r for r in runs if len(r) == 8]
+    return whole[0] if len(whole) == 1 else ""
 
 
 def reference_request(text):
     """None, or what was said after a request to check a report."""
-    if LOSS.search(text) or _NEW.search(text):
+    if already := _ALREADY.search(text):
+        rest = text[already.end() :].strip()
+        return rest if reference_digits(rest, loose=True) else ""
+    if LOSS.search(text) or WANTS_REPORT.search(text):
         return None
     match = None
     for match in _REQUEST.finditer(text):
@@ -424,33 +655,54 @@ _VEHICLE = "(?:line|metro|subway|train|bus|route|tram|streetcar)"
 # "On the train two hours ago" names no line.
 _NOT_A_ROUTE = (
     rf"(?!(?: (?:or|to) {NUMBER})? (?:seconds?|minutes?|mins?|hours?|hrs?|days?|nights?|evenings?|mornings?|afternoons?|"
-    r"weeks?|months?|years?|times?|stops?|stations?|am|pm|a m|p m|oclock|o clock|ago|hundred|people|of|percent)\b)"
+    r"weeks?|months?|years?|times?|stops?|stations?|am|pm|a m|p m|oclock|o clock|ago|hundred|people|of|percent)\b|"
+    r" (?:\w+ )?(?:bags|boxes|suitcases|umbrellas|things|items|phones|books|jackets|kids|friends|seats)\b)"
 )
 ROUTE = re.compile(
-    rf"\b(?P<kind>{_VEHICLE})(?: line| route| train| bus)?(?: number| no)?\s*#?\s*(?P<n>{NUMBER})\b{_NOT_A_ROUTE}"
+    rf"\b(?P<kind>{_VEHICLE})(?: line| route| train| bus)?(?: number| no)?(?: is| was| should be)?"
+    rf"\s*#?\s*(?P<n>{NUMBER})\b{_NOT_A_ROUTE}"
 )
 _BEFORE_ROUTE = r"(?:the|number|no|on|in|off|that|a|to|from|took|was)"
 _AFTER_VEHICLE = r"(?! (?:tickets?|stops?|rides?|drivers?|pass(?:es)?|stations?|cars?|seats?)\b)"
 ROUTE_LAST = re.compile(
     rf"\b(?P<lead>{_BEFORE_ROUTE} (?:{_BEFORE_ROUTE} )*)(?:(?P<n>{NUMBER}) (?P<kind>{_VEHICLE})|"
-    rf"(?P<o>{_ORDINAL}) (?P<kind2>line|metro|subway|tram))\b{_AFTER_VEHICLE}"
+    rf"(?P<o>{_ORDINAL}) (?P<kind2>line|metro|subway|tram)(?! (?:this|in|of|yesterday|today|out|after|before)\b))\b{_AFTER_VEHICLE}"
 )
-_ANSWER = r"^(?:(?:no|yes|oh|well|sorry|actually|i think|i believe|it|its|it is|it was|i was|was|that was|maybe|probably|on|in|the|number|like) )*"
+# "The eight thirty train" is a time.
+_CLOCK = re.compile(rf"(?:{_o}|{_te}) (?:fifteen|thirty|forty five)")
+# "On the 38": the caller leaves out whether it is a bus or a line.
+_THE_NUMBER = re.compile(
+    rf"\b(?:on|took|take|taking|rode|riding|ride|caught|catch) the (?P<n>(?!one\b){NUMBER})"
+    r"(?= (?:and|at|around|this|yesterday|today|last|near|from|to|i|it|when|with|please|maybe)\b|$)"
+)
+# Single words only: with "it was" next to "it" and "was", a long line could be split in
+# too many ways.
+_ANSWER = (
+    r"^(?:(?:im not sure|not sure|no|yes|oh|well|sorry|actually|i|think|believe|dont|know|guess|it|its|is|was|that|maybe|"
+    r"probably|on|in|the|number|like|took|taking|rode|riding|caught|bus|train|but) )*"
+)
+_TAIL = r"(?: (?:please|i think|i guess|i believe|maybe|sorry|yeah|probably|im (?:pretty |quite )?sure(?: of it)?))*$"
 ROUTE_ANSWER = re.compile(
-    rf"{_ANSWER}(?:(?P<n>{NUMBER}) (?P<kind>{_VEHICLE})|(?P<o>{_ORDINAL})(?: (?P<kind2>line|metro|subway|tram|one))?)"
-    r"(?: (?:please|i think|maybe|sorry))*$"
+    rf"{_ANSWER}(?:(?P<n>{NUMBER}) (?P<kind>{_VEHICLE})|(?P<o>{_ORDINAL})(?: (?P<kind2>line|metro|subway|tram|one))?){_TAIL}"
 )
-BARE_NUMBER = re.compile(rf"{_ANSWER}(?P<n>{NUMBER})(?: (?:please|i think|maybe|sorry))*$")
+BARE_NUMBER = re.compile(rf"{_ANSWER}(?P<n>{NUMBER}){_TAIL}")
+LAST_NUMBER = re.compile(
+    rf"\b(?:its|it was|it is|think|believe|guess|number)(?: (?:the|number|its|it was))* (?P<n>{NUMBER}){_TAIL}"
+)
 _NEGATED = re.compile(
     r"\b(?:not|wasnt|isnt|was not|is not|instead of|rather than)(?: (?:on|in|the|a|an|my|number|even))* ?$"
 )
 _WRITTEN = re.compile(
-    r"\b(?:says?|saying|said on it|reads?|reading|written|printed|logo|label|sticker)(?: \w+){0,2} ?$"
+    r"\b(?:says?|saying|said on it|reads?|reading|written|printed|logo|label|sticker)(?: (?!on\b|in\b)\w+){0,2} ?$"
 )
 _TRANSFER = re.compile(
     r"\b(?:chang\w+|transferr?\w*|switch\w*|then|before|wait\w*|connect\w*|on my way|heading|caught|catch|to get)\b"
 )
 COLORED_LINE = re.compile(rf"\b{COLOR} (?:line|route|train|bus|tram|metro)\b")
+# "The red one" at the question about the line.
+COLORED_ONE = re.compile(
+    rf"(?:(?:it was|its|i was|i think|on|in) )*(?:the )?{COLOR}(?: one)?(?: i think| maybe| please)*"
+)
 
 
 def number(words):
@@ -480,16 +732,22 @@ def _named(match):
 
 
 def route_spans(text, answering=False):
-    """Every line or bus in the sentence as (start, end, name), without the ones ruled out."""
+    """Every line or bus in the sentence as (start, end, name), without the ones ruled out.
+
+    A number without a vehicle is named "#38"."""
     spans = [(m.start(), m.end(), _named(m)) for m in ROUTE.finditer(text)]
     for m in ROUTE_LAST.finditer(text):
         if m["n"] == "one" and "number" not in m["lead"]:
             continue  # "I was on one train"
+        if m["n"] and _CLOCK.fullmatch(m["n"]):
+            continue
         start = m.start() + len(m["lead"])
         if not any(a < m.end() and start < b for a, b, _ in spans):
             spans.append((start, m.end(), _named(m)))
     if answering and not spans and (m := ROUTE_ANSWER.search(text)):
         spans.append((m.start("n") if m["n"] else m.start("o"), m.end(), _named(m)))
+    if not spans and (m := _THE_NUMBER.search(text)):
+        spans.append((m.start("n"), m.end("n"), "#" + number(m["n"])))
     return sorted(
         s for s in spans if not _NEGATED.search(text[: s[0]]) and not _WRITTEN.search(text[: s[0]])
     )
@@ -505,6 +763,20 @@ def route_in(text, answering=False):
             if start > loss.end() and _TRANSFER.search(text[end:start]):
                 return name
     return spans[-1][2]
+
+
+def route_choice(text):
+    """The two names in "Line 1 or Line 2", or nothing."""
+    spans = route_spans(text)
+    for (_, end, first), (start, _, second) in zip(spans, spans[1:]):
+        if first != second and re.fullmatch(
+            r" or(?: (?:maybe|on|the|it was|was it|perhaps))* ", text[end:start]
+        ):
+            return first, second
+    pair = re.search(rf"\b(?P<kind>{_VEHICLE}) (?P<n>{NUMBER}) or (?:the )?(?P<m>{NUMBER})$", text)
+    if pair:
+        return tuple(f"{_kind(pair['kind'])} {number(pair[n])}" for n in ("n", "m"))
+    return ()
 
 
 def without_routes(text, answering=False):
@@ -543,3 +815,27 @@ def color_of(text, start, end, noun):
         )
         colors = [COLORS[c] for c in after.group("c", "d") if c] if after else []
     return " and ".join(colors)
+
+
+_COLOR_ALONE = re.compile(
+    rf"(?:(?:and|the|a|an|its|it is|it was|theyre|they are|they were|in|yes|oh|big|small|large|little|old|new|just|all|i think) )*"
+    rf"{SHADE}(?P<c>{COLOR})(?: and {SHADE}(?P<d>{COLOR}))?(?: (?:ones?|colou?r|by the way|i think))*"
+)
+_COLOR_ONE = re.compile(
+    rf"\b(?:the|a|big|small|large|little|old|new) {SHADE}(?P<c>{COLOR}) ones?\b"
+)
+
+
+def color_nearby(text, end, pieces):
+    """The color of an item named elsewhere: "headphones on Line 1, the black ones"."""
+    after = re.match(
+        rf" {SHADE}(?P<c>{COLOR})(?=$| (?:on|and|with|it|i|{_VEHICLE} {NUMBER})\b)", text[end:]
+    )
+    if after:
+        return COLORS[after["c"]]
+    for piece in pieces:
+        piece = without_routes(piece)
+        if m := _COLOR_ALONE.fullmatch(piece):
+            return " and ".join(COLORS[c] for c in m.group("c", "d") if c)
+    ones = {COLORS[m["c"]] for m in _COLOR_ONE.finditer(text)}
+    return ones.pop() if len(ones) == 1 else ""
