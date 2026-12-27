@@ -12,7 +12,10 @@ const privacy = (() => {
     ).split(" "),
   );
 
-  // After "say your eight digits" any words may stand around them, except these.
+  // Next to these, or after "say your eight digits", eight digits are a reference.
+  const ABOUT_REFERENCE =
+    /\b(?:report|reference|ticket|code|digits?|number|status|updates?|news|case|claim|check|look up|happened)\b/i;
+  // With one of these they never are.
   const OTHER_NUMBER =
     /\b(?:phone|call|text|card|account|passport|license|licence|id|zip|mobile|cell|pass(?:word|code)|pin)\b/i;
 
@@ -30,7 +33,10 @@ const privacy = (() => {
       .slice(first, last + 1)
       .filter((word) => !["and", "then"].includes(word))
       .join("");
-    if (asked && /^\d{8}$/.test(digits)) return !OTHER_NUMBER.test(text);
+    if (/^\d{8}$/.test(digits)) {
+      if (OTHER_NUMBER.test(text)) return false;
+      if (asked || ABOUT_REFERENCE.test(text)) return true;
+    }
     return (
       /^\d{1,8}$/.test(digits) &&
       words.every((word, i) => numbers[i] || AROUND.has(word))

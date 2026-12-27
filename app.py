@@ -144,6 +144,7 @@ def build(db=None, public=None, token=None, desk_password=None, timing=Timing())
             interruptible="any",
             reportInputDuringAgentSpeech="any",
             dtmfDetection="true",
+            partialPrompts="true",
             hints=",".join(HINTS),
         )
         return Response(XML.tostring(response, encoding="utf-8"), media_type="application/xml")

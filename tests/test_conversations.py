@@ -159,9 +159,9 @@ class Corrections(Conversation):
     def test_corrections_at_the_last_question(self):
         for phrase, label, route in [
             ("No, it's a blue backpack.", "blue backpack", "Line 2"),
-            ("No, it's a suitcase.", "suitcase", "Line 2"),
-            ("I said suitcase, not backpack.", "suitcase", "Line 2"),
-            ("Suitcase.", "suitcase", "Line 2"),
+            ("No, it's a suitcase.", "orange suitcase", "Line 2"),
+            ("I said suitcase, not backpack.", "orange suitcase", "Line 2"),
+            ("Suitcase.", "orange suitcase", "Line 2"),
             ("No, my umbrella.", "umbrella", "Line 2"),
             ("It's not orange, it's blue.", "blue backpack", "Line 2"),
             ("It's more like red.", "red backpack", "Line 2"),

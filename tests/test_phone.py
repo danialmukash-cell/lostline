@@ -390,6 +390,20 @@ class Interruptions(PhoneLine):
 
         self.play(script, cut=0.1)
 
+    def test_a_long_answer_is_not_talked_over(self):
+        async def script(line):
+            await line.say(BAG)
+            line.frame(type="interrupt", utteranceUntilInterrupt="I found a few")
+            for _ in range(5):
+                await asyncio.sleep(0.06)
+                line.frame(type="prompt", voicePrompt="it has a small", last=False)
+            before = len(line.heard)
+            self.assertIn(QUESTION, await line.say(DINO))
+            self.assertEqual(len(line.heard), before + 1)
+
+        self.play(script, cut=0.15)
+        self.assertGreaterEqual(Timing().cut, 8)
+
     def test_endless_noise_falls_back_to_silence(self):
         async def script(line):
             await line.say(BAG)

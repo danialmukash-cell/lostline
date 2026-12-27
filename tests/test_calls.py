@@ -70,6 +70,7 @@ class SecondItem(Conversation):
         self.assertEqual(call.item, "phone")
         self.assertIn("One item per report", call.replies[-1])
         call.turn("Yes.")
+        self.assertEqual(call.view()["next"], "wallet")
         call.turn("New report.")
         self.assertEqual(call.item, "wallet")
         self.finish(call)
@@ -127,7 +128,7 @@ class ChangedMind(Conversation):
             (["Hi I lost a wallet, no, a purse, a red purse, on bus 12"], "red handbag", "Bus 12"),
             (
                 [BAG, "skip", "It's not a backpack, it's more of a duffel bag"],
-                "duffel bag",
+                "orange duffel bag",
                 "Line 2",
             ),
             (["A gray hat on Line 2.", "yes but the line is three"], "gray hat", "Line 3"),

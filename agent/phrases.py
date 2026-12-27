@@ -11,11 +11,49 @@ COLORS = {
     "crimson": "red",
     **{
         c: c
-        for c in "orange blue black white red purple brown pink green yellow silver gray gold".split()
+        for c in "orange blue black white red purple brown pink green yellow silver gray gold "
+        "burgundy maroon beige tan khaki cream ivory turquoise teal violet lilac lavender magenta "
+        "charcoal olive".split()
     },
+    "golden": "gold",
 }
+# Two people rarely agree on these, so the search accepts either name.
+_ALIKE = {
+    "burgundy": "red purple",
+    "maroon": "red brown",
+    "beige": "brown white",
+    "tan": "brown",
+    "khaki": "green brown",
+    "cream": "white",
+    "ivory": "white",
+    "turquoise": "blue green",
+    "teal": "blue green",
+    "violet": "purple",
+    "lilac": "purple",
+    "lavender": "purple",
+    "magenta": "pink purple",
+    "charcoal": "gray black",
+    "olive": "green",
+    "silver": "gray",
+    "gray": "silver",
+}
+# A small mark is seen for a moment: a white moon may be remembered as silver.
+_ALIKE_MARK = {"silver": "white", "gray": "white black", "gold": "yellow"}
 COLOR = "(?:" + "|".join(sorted(COLORS, key=len, reverse=True)) + ")"
 SHADE = "(?:dark |light |bright |pale |deep )?"
+
+
+def alike(colors, mark=False):
+    """These colors and the names that other people would use for them."""
+    found = set(colors)
+    for a, others in [*_ALIKE.items(), *(_ALIKE_MARK.items() if mark else ())]:
+        for b in others.split():
+            if a in colors:
+                found.add(b)
+            if b in colors:
+                found.add(a)
+    return found
+
 
 # --- text -----------------------------------------------------------------------------
 
@@ -115,7 +153,11 @@ _CLEAR_YES = choice(
     "certainly",
     "of course",
 )
-_FILE = "(?:file|submit|log|send) (?:it|that|this|one|the report|a report|my report)"
+_FILE = (
+    "(?:(?:file|submit|log|send) (?:it|that|this|one)|"
+    "(?:file|submit|log|send|make|create) (?:(?:the|a|my) )?(?:report|claim))"
+    "(?: (?:to|with) (?:the )?(?:staff|desk))?"
+)
 _agrees = spoken_only(
     choice(
         _CLEAR_YES,
@@ -136,7 +178,6 @@ _agrees = spoken_only(
         "(?:that |it |this )?sounds (?:good|great|fine|perfect|right|lovely)",
         "that (?:would|will) be (?:good|great|fine|perfect|lovely|nice|helpful)",
         _FILE,
-        "make (?:the|a|my) report",
         rf"(?:id like to|i would like to|i want to|i want you to|lets) {_FILE}",
         "you (?:can|may|should)",
         "(?:id|i would) like that",
@@ -229,6 +270,8 @@ _NO = choice(
     "do not",
     "id rather not",
     "i would rather not",
+    "i (?:dont|do not) think so",
+    "i think not",
     "(?:of course|absolutely|definitely|certainly) not",
 )
 _REFUSING = choice(
@@ -349,7 +392,14 @@ _CLOSING = choice(
     "a lot",
     "you too",
     "and",
+    "(?:my )?(?:dear|love|darling|friend)",
+    "you(?:ve| have)? (?:been|were|are) (?:(?:very|so|really|most) )*(?:helpful|kind|great|lovely|nice)",
     POLITE,
+)
+# "Okay, I will come tomorrow, bye bye" and "I have to go, my train is here".
+LEAVING = re.compile(
+    r"\b(?:good ?)?bye\b|\b(?:i|ive|we) (?:(?:really|just|do) )*(?:have to|have got to|got to|gotta|need to|must) "
+    r"(?:go|run|leave|hang up)\b(?! to\b)"
 )
 is_goodbye = spoken_only(_BYE, _CLOSING)
 is_thanks = spoken_only(choice("thanks", "thank you"), _CLOSING)
@@ -373,6 +423,23 @@ LOSS = re.compile(
     r"\b(?:lost|left(?! (?:side|ear|strap|cup|hand|one|pocket|wheel|earcup|earpiece|earphone|corner|shoulder|handle)\b)|"
     r"forgot(?! to\b)|forgotten|misplaced|dropped|losing|leaving|missing|stolen|stole|(?:cant|cannot|couldnt|can not) find|"
     r"looking for|havent found|found my)\b"
+)
+# "I realized I don't have my phone" is a loss only next to a thing, not next to a reference.
+NOT_HAVING = re.compile(
+    r"\b(?:dont|do not|didnt|did not|no longer) (?:have|see) (?:my|our)\b(?! (?:reference|number|report|code|ticket)\b)"
+)
+# "My keys were gone", "my wallet must have fallen out": the thing comes before the verb.
+_WAS = r"(?:is|are|was|were|went|got|has|have|had|been|must|might|may|could|just|all|also|now|probably)"
+WENT = re.compile(
+    rf"\b(?:{_WAS} )+(?:gone|missing|stolen|lost|forgotten|nowhere|left|not (?:there|here|with me)|"
+    r"fell|fallen|slipped|disappeared|vanished)\b|"
+    r"\b(?:fell|slipped|disappeared|vanished)\b"
+)
+OWN_LOSS = re.compile(
+    r"\b(?:i|we|ive|weve) (?:(?:also|just|have|had|must|may|might|accidentally|probably|actually|really|think|i) )*"
+    r"(?:lost|left|forgot|forgotten|dropped|misplaced)\b|"
+    r"\b(?:lost|left|forgot|misplaced|dropped|hand(?:ed)? in|turn(?:ed)? in) (?:my|our|mine)\b|"
+    r"\b(?:its|it is|thats|theyre|they are) (?:mine|my)\b"
 )
 PERSON = (
     "child|children|son|daughter|kid|kids|baby|toddler|boy|girl|husband|wife|mother|mom|mum|father|dad|"
@@ -510,11 +577,16 @@ def side_answer(text):
 
 
 def found_something(text):
-    return bool(FOUND.search(text)) and not re.search(
-        r"\b(?:lost|left|forgot|misplaced|dropped|hand(?:ed)? in|turn(?:ed)? in) (?:my|our|mine)\b|"
-        r"^(?:did|has|have|was|is|were|can) ",
+    asks = re.match(
+        rf"{LEAD}(?:(?:good|morning|afternoon|evening|there|mira|please|excuse|me|i|was|am|im|wonder|wondering|if) )*"
+        r"(?:did|has|have|was|is|were|can|could|would|any\w*) ",
         text,
     )
+    if re.search(
+        r"\b(?:i|we|ive|weve) (?:just |also )?(?:found|picked up) (?:an?|one|the|some)\b", text
+    ):
+        return not OWN_LOSS.search(text)
+    return bool(FOUND.search(text)) and not OWN_LOSS.search(text) and not asks
 
 
 # --- eight-digit references --------------------------------------------------------------
@@ -557,7 +629,7 @@ NO_REFERENCE_REPLY = (
     "If it isn’t reported yet, what did you lose?"
 )
 _ABOUT_REFERENCE = re.compile(
-    r"\b(?:report|reference|ticket|code|digits?|number|status|update|case|claim|check|look up)\b"
+    r"\b(?:report|reference|ticket|code|digits?|number|status|updates?|news|case|claim|check|look up|happened)\b"
 )
 _OTHER_NUMBER = re.compile(
     r"\b(?:phone|call|text|card|account|passport|license|licence|id|zip|mobile|cell)\b"
@@ -815,6 +887,27 @@ def color_of(text, start, end, noun):
         )
         colors = [COLORS[c] for c in after.group("c", "d") if c] if after else []
     return " and ".join(colors)
+
+
+_MATERIAL = (
+    "leather|wool|woolen|woollen|cotton|plastic|metal|nylon|canvas|denim|suede|silk|fabric|cloth|knitted|velvet|rubber|"
+    "wooden|steel|fleece|linen|corduroy|shiny|faded|checked|striped|plain|samsung|sony|apple|iphone|android|pixel|bose|"
+    "jbl|beats|nike|adidas|puma|dewalt|bosch|lenovo|dell|hp|asus|gucci|prada|zara|samsonite|osprey|jansport"
+)
+_SIZE = "small|big|large|little|old|new|long|short|thin|thick"
+_PLAIN_COLOR = re.compile(
+    rf"(?:(?:yes|oh|well|no|it|its|is|was|they|theyre|were|are|these|those|a|an|the|my|just|{_SIZE}|{_MATERIAL}) )*"
+    rf"{SHADE}(?P<c>{COLOR})(?: and {SHADE}(?P<d>{COLOR}))?"
+    rf"(?: (?:{_MATERIAL}|{_SIZE}|ones?|colou?r|i think|i guess|i believe|maybe|and|(?P<noun>\w+)$))*"
+)
+
+
+def plain_color(text, item):
+    """The color in "it's black leather" or "small black one", but not in "yellow ribbon"."""
+    m = _PLAIN_COLOR.fullmatch(text)
+    if not m or (m["noun"] and m["noun"] not in item.split()):
+        return ""
+    return " and ".join(COLORS[c] for c in m.group("c", "d") if c)
 
 
 _COLOR_ALONE = re.compile(

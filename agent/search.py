@@ -3,14 +3,13 @@
 import json
 import re
 from dataclasses import dataclass
-from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 import onnxruntime as ort
 from tokenizers import Tokenizer
 
-from .phrases import COLOR, colors_in, norm
+from .phrases import COLOR, alike, colors_in, norm
 
 HERE = Path(__file__).resolve().parent
 MODEL = HERE.parent / "model"
@@ -142,12 +141,25 @@ AFTER_HEDGE = re.compile(r"^ ?(?:$|(?:maybe|perhaps|just|only|except|i think|pro
 NEGATION = re.compile(
     r"\b(?:no|not|never|without|isnt|wasnt|dont|doesnt|didnt|arent|nothing|none|hasnt|havent)\b"
 )
-# "There was a guitar pin, but that was on my other bag."
+# "There was a guitar pin, but that was on my other bag." The thing that was lost may be gone,
+# so "my bag is gone, it has a guitar pin" is no denial.
+_OFF = "off|away|out"
 GONE = re.compile(
-    r"\b(?:used to|(?:fell|came|broke|wore|worn|fallen|peeled) off|(?:took|taken|cut|ripped|peeled) (?:\w+ ){0,4}off|"
-    r"(?:my|the|an) other (?:bag|one|pack|case|phone|keys|suitcase|wallet|bottle|umbrella)|another (?:bag|one))\b"
+    rf"\b(?:used to|(?:fell|fallen|came|come|broke|broken|wore|worn|peeled|rubbed|snapped|torn|tore|washed|faded) (?:{_OFF})|"
+    rf"(?:took|taken|cut|ripped|peeled|tore|pulled) (?:\w+ ){{0,4}}off|(?:removed|threw away|lost) (?:it|that|them|the)|"
+    r"(?:my|the|an) other (?:bag|one|pack|case|phone|keys|suitcase|wallet|bottle|umbrella)|another (?:bag|one))\b|"
+    r"(?<!bag )(?<!backpack )(?<!phone )(?<!wallet )(?<!umbrella )(?<!suitcase )(?<!keys )(?<!headphones )(?<!bottle )"
+    r"\b(?:is|are|was|were|went|has|been) (?:(?:now|all|been|just) )?(?:gone|missing|removed|lost)\b"
 )
-REFERS_BACK = re.compile(r"(?:and |then )?(?:it|that|this|they|those|one)\b")
+# Marks are recorded on the outside. What is inside or on a screen is something else.
+ELSEWHERE = re.compile(
+    r"\b(?:lock ?screen|home screen|screen ?saver|wallpaper|background (?:picture|photo|image))\b|"
+    r"(?<!the )\binside\b(?! (?:flap|corner|cover))"
+)
+REFERS_BACK = re.compile(
+    r"(?:and |then )?(?:its?|theyre|that|this|they|those|one|i \w+ (?:it|them|that))\b"
+)
+NEXT_CLAUSE = re.compile(r"\band (?=(?:it|its|theres|there|has|the|an?|on)\b)")
 
 
 def claims(clue):
@@ -163,20 +175,44 @@ def claims(clue):
                 piece = AFTER_HEDGE.sub("", rest).strip()
         if not piece:
             continue
-        if GONE.search(piece):
-            if REFERS_BACK.match(piece):
-                kept = kept[:-1]
-            continue
-        if NEGATION.search(piece):
-            if len(piece.split()) <= 3:
-                kept = []  # "a yellow ribbon, but not anymore"
-            continue
-        kept.append(piece)
+        doubtful = any(p.search(piece) for p in (GONE, NEGATION, ELSEWHERE))
+        for part in NEXT_CLAUSE.split(piece) if doubtful else [piece]:
+            part = part.strip()
+            if GONE.search(part):
+                if REFERS_BACK.match(part):
+                    kept = kept[:-1]
+            elif NEGATION.search(part):
+                if len(part.split()) <= 3:
+                    kept = []  # "a yellow ribbon, but not anymore"
+            elif part and not ELSEWHERE.search(part):
+                kept.append(part)
     return kept
 
 
+# Things that people hang, pin and print on what they carry. A word of a clue that is closer to
+# one of these than to the recorded feature names something else: a swan is no duck.
+MOTIFS = """
+cat, dog, wolf, bear, teddy bear, lion, tiger, panda, monkey, elephant, horse, unicorn, cow, pig, sheep, rabbit,
+squirrel, raccoon, mouse, deer, crocodile, lizard, dragon, snake, turtle, frog, fish, shark, whale, dolphin, octopus,
+bird, swan, goose, chicken, parrot, eagle, owl, penguin, flamingo, butterfly, bee, spider,
+rose, tulip, sunflower, poppy, lily, orchid, lavender, cherry blossom, cactus, leaf, palm tree, tree, mushroom,
+sun, star, planet, rocket, cloud, rainbow, lightning, snowflake, volcano, beach wave, island, forest, city skyline,
+castle, bridge, Big Ben, Statue of Liberty, pyramid, windmill, TV tower, London bus, French flag, flag, map, globe,
+anchor, compass, heart, skull, crown, key, bell, diamond, cross, peace sign, smiley face, football, basketball,
+violin, piano, drum, saxophone, trumpet, microphone, music notes, headphones, cassette, camera, bicycle, car,
+airplane, train, boat, robot, superhero, princess, clown, ghost, pumpkin, Christmas tree, pizza, coffee cup, burger,
+ice cream, apple, banana, lemon, avocado, cherry, book, pencil, paintbrush, luggage tag, name tag, padlock,
+carabiner, whistle, scarf, bandana, rope, sock, sticker, beret, croissant, Louvre, zipper, strap, scratch, dent, paint stain, ink stain, crack, initials, logo, barcode, price tag
+"""
+# These words cannot name a thing.
+STOP = set(
+    "a an the and or of on in at to with it its is was are were has had have there theres this that my your i im so like "
+    "some one from by for as be got just very really kind sort thing bit little small big".split()
+)
+
+
 class Finder:
-    MARK, FEATURE, GAP, GUESS = 0.45, 0.58, 0.095, 0.65
+    MARK, FEATURE, GAP, GUESS, SAME = 0.45, 0.58, 0.095, 0.65, 0.8
 
     def __init__(self):
         self.catalog = json.loads((HERE / "inventory.json").read_text(encoding="utf-8"))
@@ -194,11 +230,17 @@ class Finder:
         self.class_vectors = self.embed([word for _, word in self.labels])
         self.evidence = {x["id"]: self.embed(x["marks"]) for x in self.catalog}
         self.features = {x["id"]: self.embed(x["feature"]) for x in self.catalog}
+        others = self.embed(" ".join(MOTIFS.split()).split(", "))
+        # A near-synonym of the feature itself is no other thing.
+        self.others = {
+            key: others[np.max(others @ vec.T, axis=1) < self.SAME]
+            for key, vec in self.features.items()
+        }
         # A tower that is not the Eiffel Tower, a mountain bike: close in words, not in kind.
         self.unlike = {
             x["id"]: re.compile(r"\b(?:" + "|".join(x["unlike"]) + r")\b") for x in self.catalog
         }
-        self.find = lru_cache(maxsize=512)(self.find)
+        self.known = {}  # phrase: vector, for clues that are matched again after a correction
 
     def embed(self, phrases):
         tokens = self.tokenizer.encode_batch(phrases)
@@ -214,9 +256,18 @@ class Finder:
         vec = (hidden * mask[:, :, None].astype(np.float32)).sum(axis=1)
         return vec / np.maximum(np.linalg.norm(vec, axis=1, keepdims=True), 1e-9)
 
+    def forget(self):
+        self.known = {}
+
     def vectors(self, phrases):
-        """Like embed, for the short phrases that repeat from one candidate to the next."""
-        return self.embed(list(dict.fromkeys(phrases)))
+        """Like embed, but each phrase is computed once. Short ones are not padded to long ones."""
+        known = self.known if len(self.known) < 4000 else {}
+        missing = sorted({p for p in phrases if p not in known}, key=len)
+        for i in range(0, len(missing), 32):
+            batch = missing[i : i + 32]
+            known.update(zip(batch, self.embed(batch)))
+        self.known = known
+        return np.array([known[p] for p in phrases])
 
     def guess(self, phrase):
         """The category of an object that no label names exactly, or nothing."""
@@ -241,14 +292,22 @@ class Finder:
         # end of a long description must not be averaged away.
         chunks = [text, *(k for k in kept if len(k.split()) > 1)]
         chunks += [" ".join(words[i : i + 8]) for i in range(0, max(0, len(words) - 4), 4)]
-        pieces = [" ".join(words[i : i + n]) for n in (1, 2) for i in range(len(words) - n + 1)]
+        pieces = [
+            " ".join(pair)
+            for n in (1, 2)
+            for i in range(len(words) - n + 1)
+            if not STOP.issuperset(pair := words[i : i + n])
+        ] or [text]
         mark = float(np.max(self.vectors(chunks) @ self.evidence[record["id"]].T))
-        feature = float(np.max(self.vectors(pieces) @ self.features[record["id"]].T))
+        named = self.vectors(pieces)
+        near = np.max(named @ self.features[record["id"]].T, axis=1)
+        other = np.max(named @ self.others[record["id"]].T, axis=1)
+        feature = float(np.max(np.where(near > other, near, 0)))
         # One word is no sentence, so compare it with the feature alone.
-        return text, feature if len(words) == 1 else mark, feature
+        return text, feature if len(set(words) - STOP) == 1 else mark, feature
 
     def find(self, item, color, route, clue=""):
-        colors = color.split()
+        colors = alike(color.split())
         pool = [
             x
             for x in self.catalog
@@ -274,7 +333,7 @@ class Finder:
         )
         named = set(colors_in(described))
         recorded = {c for m in best["marks"] for c in colors_in(norm(m))}
-        if named and recorded and not named & recorded:
+        if named and recorded and not alike(named, mark=True) & recorded:
             return Result(len(pool), conflict=True)
         clear = len(ranked) == 1 or score - ranked[1][0] >= self.GAP
         # A shared place such as "on the zipper" is not enough: the clue has to name the

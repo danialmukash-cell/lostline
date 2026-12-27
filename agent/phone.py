@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from starlette.websockets import WebSocketDisconnect
 
 log = logging.getLogger("lostline")
-MAX_FRAMES = 1000
+MAX_FRAMES = 10_000  # a sentence arrives in many unfinished pieces
 MAX_WAITING = 64
 MAX_ERRORS = 5
 MAX_CUTS = 3  # noises in a row that bring the question back
@@ -27,7 +27,7 @@ class Timing:
     per_letter: float = 0.07  # to speak a reply
     farewell: float = 1.5  # after goodbye, for a last word
     regret: float = 8  # when the caller speaks over the goodbye
-    cut: float = 4  # after an interruption without words
+    cut: float = 8  # after an interruption without words
     setup: float = 8  # for Twilio to introduce the call
     idle: float = 900  # for a browser tab
 
@@ -48,7 +48,7 @@ class PhoneCall:
         self.inbox = asyncio.Queue()
         self.generation = 0
         self.connected = True
-        self.quiet_since = self.clock()
+        self.quiet_since = self.speaking = self.clock()
         self.last_key = 0.0
         self.hinted = False
         self.entry_end = None  # when the last full entry on the keypad ended
@@ -82,7 +82,9 @@ class PhoneCall:
                 digit = str(data.get("digit", ""))
                 if len(digit) == 1 and digit in "0123456789*#":
                     self.put("key", digit)
-            elif kind == "prompt" and data.get("last") is True:
+            elif kind == "prompt" and data.get("last") is not True:
+                self.speaking = self.clock()  # the sentence is not over yet
+            elif kind == "prompt":
                 text = data.get("voicePrompt")
                 if isinstance(text, str) and text.strip():
                     self.generation += 1
@@ -199,6 +201,9 @@ class PhoneCall:
 
     async def on_quiet(self):
         """Nothing was said or keyed for a while. False ends the call."""
+        if self.speaking > self.quiet_since:
+            self.quiet_since = self.speaking
+            return True
         if self.call.ended:
             with suppress(*GONE):
                 await self.ws.send_json({"type": "end"})

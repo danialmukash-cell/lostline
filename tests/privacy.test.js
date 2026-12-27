@@ -65,3 +65,21 @@ test("private details never leave the browser", () => {
   for (const text of ["I left it on Line 2", "Bus 12, about 10 minutes ago", "my credit card"])
     assert.ok(!isPrivate(text), text);
 });
+
+test("ordinary requests with a reference reach the desk", () => {
+  for (const line of [
+    "Can you check 2562 3406",
+    "I want to check on 2562 3406",
+    "I'd like to check my report, 25623406",
+    "Could you look up 2562 3406 please",
+    "Any update on 2562 3406?",
+    "what happened to 25623406",
+  ])
+    assert.ok(isReference(line), line);
+  for (const line of [
+    "Check my phone 2562 3406",
+    "my account number is 25623406, any update",
+    "I lost my bag, 2562 3406",
+  ])
+    assert.ok(!isReference(line), line);
+});

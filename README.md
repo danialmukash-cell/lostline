@@ -59,7 +59,7 @@ For a server with Python dependencies installed, run `python -m uvicorn app:app 
 
 ## Verification
 
-Run `python -m unittest discover -s tests -v` from this directory in the installed environment, and `node --test tests` for the browser’s privacy filter. GitHub Actions runs both on Linux and Windows and starts the Docker image. The suite uses real local MiniLM inference, a temporary database, simulated signed Twilio messages, and browser WebSocket requests. It does not contact Twilio. Live speech recognition, carrier audio quality, the public proxy and a real call require a separate test.
+Run `python -m unittest discover -s tests -v` from this directory in the installed environment, and `node --test tests` for the browser’s privacy filter. GitHub Actions runs both on Linux and Windows and starts the Docker image. The suite uses real local MiniLM inference, a temporary database, simulated signed Twilio messages, and browser WebSocket requests. It does not contact Twilio. `tests/clues.json` holds 264 true descriptions and 268 of something else, written without seeing the code, and the suite fails if the matcher gets worse on them or ever names a wrong item. Live speech recognition, carrier audio quality, the public proxy and a real call require a separate test.
 
 ## Scope and credits
 

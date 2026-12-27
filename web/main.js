@@ -212,15 +212,29 @@ function choices(s) {
         count();
       }
     }
-    buttons.append(button("New report", reset, "primary", "refresh"));
+    if (s.next)
+      buttons.append(
+        button(
+          `Report your ${s.next}`,
+          () => (ready() ? submit("New report") : reset()),
+          "primary",
+        ),
+      );
+    buttons.append(
+      button("New report", reset, s.next ? "" : "primary", "refresh"),
+    );
     if (s.code)
       buttons.append(button("Check status", () => showHistory(s.code)));
     list.append(buttons);
   }
   scrollEnd();
 }
-function finished() {
+function filed() {
   return phase === "done";
+}
+function finished() {
+  // A filed report ends the conversation only after goodbye or a lost connection.
+  return filed() && (state.ended || ws?.readyState !== WebSocket.OPEN);
 }
 function ready() {
   return ws?.readyState === WebSocket.OPEN && !waiting && phase !== "loading";
@@ -229,10 +243,10 @@ function enable() {
   $("send").disabled = !ready() || finished() || !$("message").value.trim();
   $("message").disabled = finished();
   $("restart").disabled = waiting;
-  $("call").disabled = !ready() && !inCall && !finished();
+  $("call").disabled = !ready() && !inCall && !filed();
   $("call").querySelector("span").textContent = inCall
     ? "End voice call"
-    : finished()
+    : filed()
       ? "New voice call"
       : "Start voice call";
 }
@@ -292,7 +306,7 @@ function submit(value) {
     return;
   }
   const reference =
-    ["item", "lookup"].includes(phase) &&
+    ["item", "lookup", "done"].includes(phase) &&
     privacy.isReference(value, phase === "lookup");
   if (!reference && privacy.isPrivate(value)) {
     const refusal =
@@ -323,7 +337,7 @@ $("composer").onsubmit = (e) => {
 $("message").oninput = enable;
 $("restart").onclick = reset;
 $("desk").onclick = () => {
-  if (finished()) reset();
+  if (filed()) reset();
   else $("message").focus();
 };
 function soundButton() {
@@ -487,7 +501,7 @@ function endVoice() {
   $("subline").textContent = "Browser call  ·  English (US)";
 }
 $("call").onclick = () =>
-  inCall ? endVoice() : finished() ? reset(true) : startVoice();
+  inCall ? endVoice() : filed() ? reset(true) : startVoice();
 $("barge").onclick = listen;
 function dialog(title) {
   endVoice();
