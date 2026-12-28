@@ -4,6 +4,9 @@ app = "lostline"
 primary_region = "iad"  # Virginia, close to Twilio
 kill_timeout = 30
 
+[build.args]
+  LOSTLINE_START_UID = "0" # serve.py hands off the Fly volume, then drops privileges
+
 [http_service]
   internal_port = 8000
   force_https = true

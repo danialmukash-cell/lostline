@@ -10,6 +10,8 @@ services:
     autoDeployTrigger: "off"
     healthCheckPath: /health
     envVars:
+      - key: LOSTLINE_START_UID
+        value: "0" # build argument for the mounted SQLite disk
       - key: TWILIO_AUTH_TOKEN
         sync: false
       - key: LOSTLINE_DESK_PASSWORD
