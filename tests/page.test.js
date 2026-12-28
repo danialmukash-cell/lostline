@@ -1,4 +1,4 @@
-// The page script with a stand-in for the browser. Run with: node --test tests
+// The page script with a stand-in for the browser. Run with: node --test
 const test = require("node:test");
 const assert = require("node:assert");
 const fs = require("node:fs");

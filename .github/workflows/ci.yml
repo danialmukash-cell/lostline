@@ -33,7 +33,7 @@ jobs:
       - name: Test (local model, simulated calls, no Twilio account)
         run: python -m unittest discover -s tests -v
       - name: Test the browser privacy filter
-        run: node --test tests
+        run: node --test  # finds tests/*.test.js; Node 22 and later take no folder here
 
   image:
     runs-on: ubuntu-latest
