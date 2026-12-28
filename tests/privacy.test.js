@@ -1,4 +1,4 @@
-// Run with: node --test tests
+// Run with: node --test
 const test = require("node:test");
 const assert = require("node:assert");
 const { isPrivate, isReference } = require("../web/privacy.js");
@@ -82,4 +82,18 @@ test("ordinary requests with a reference reach the desk", () => {
     "I lost my bag, 2562 3406",
   ])
     assert.ok(!isReference(line), line);
+});
+
+test("a reference does not carry private words past the filter", () => {
+  for (const text of [
+    "Check my report 25623406, email me at alice@example.com",
+    "alice@example.com, my reference is 2562 3406",
+    "me@number 25623406",
+    "report 25623406, my password is tiger",
+    "My report is 25623406 and my social security is on it",
+  ])
+    for (const asked of [false, true]) {
+      assert.ok(!isReference(text, asked), text);
+      assert.ok(isPrivate(text), text);
+    }
 });

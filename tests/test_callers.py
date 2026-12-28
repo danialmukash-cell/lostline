@@ -1670,3 +1670,64 @@ class FifthRound(Conversation):
             "I lost my book on Line 2.", "It's called Dune and my name is written inside."
         )
         self.assertIn("Dune", " ".join(call.clues))
+
+
+class TakenBack(Conversation):
+    """A mark that the caller takes back no longer supports a possible match."""
+
+    FIRST = ("I left my orange backpack on Line 2.", "A green dinosaur is hanging from the zipper.")
+
+    def test_the_lead_goes_with_its_mark(self):
+        for line in [
+            "Actually, there is no dinosaur keychain.",
+            "No, it has no dinosaur.",
+            "Sorry, the dinosaur is on my other bag.",
+            "It doesn't have a dinosaur.",
+            "It doesn't have the green dinosaur any more.",
+            "There isn't a dinosaur on it.",
+            "The dinosaur fell off.",
+            "I took the dinosaur off last week.",
+            "I was wrong about the dinosaur.",
+            "Forget the dinosaur.",
+            "The dinosaur was a mistake.",
+            "The dinosaur isn't on this one.",
+            "I don't think it has a dinosaur.",
+        ]:
+            with self.subTest(line):
+                call = self.talk(*self.FIRST)
+                self.assertEqual(call.lead, "B-024")
+                reply = call.turn(line)
+                self.assertEqual(call.stage, "confirm", reply)
+                self.assertNotIn("possible match", reply)
+                call.turn("Yes, please.")
+                ((_, _, clue, lead),) = self.rows(call)
+                self.assertIsNone(lead)
+                self.assertIn(line.strip(".").split(", ")[-1], clue)
+
+    def test_other_remarks_keep_the_lead(self):
+        for line in [
+            "There's also a scratch.",
+            "It has no name on it.",
+            "It has no other keychain.",
+            "The dinosaur has no tail.",
+            "The dinosaur's tail fell off.",
+            "I don't remember where the dinosaur came from.",
+            "It's not a big dinosaur.",
+            "I don't have a photo of the dinosaur.",
+            "Please don't lose the dinosaur.",
+            "No the dinosaur is on the zipper.",
+            "There is no doubt about the dinosaur.",
+        ]:
+            with self.subTest(line):
+                call = self.talk(*self.FIRST, line)
+                self.assertEqual((call.stage, call.lead), ("confirm", "B-024"), call.last_reply)
+
+    def test_a_mark_may_come_back(self):
+        call = self.talk(*self.FIRST, "It has no dinosaur.", "Oh wait, it has a green dinosaur.")
+        self.assertEqual(call.lead, "B-024")
+
+    def test_a_corrected_report_loses_the_lead(self):
+        call = self.talk(*self.FIRST, "Yes.", "Actually, there is no dinosaur on it.", "New report")
+        call.turn("Yes.")
+        self.assertEqual(call.filed, 2)
+        self.assertIsNone(call.lead)

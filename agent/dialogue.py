@@ -1527,6 +1527,8 @@ class Call:
         if self.stage == "route":
             return self.route_missed(raw, text)
         if self.stage == "confirm":
+            if self.lead and not wondering and self.finder.takes_back(raw, self.lead):
+                return None
             if say.is_wrong(text):
                 return f"I have your {self.label} {self.place}. What should I change? You can also say cancel."
             asked_to_add = REQUEST_TO_ADD.match(text)
@@ -1595,6 +1597,8 @@ class Call:
             match = self.finder.find(self.item, self.color, self.route, clue)
             if match.candidate or match.conflict:
                 self.lead = match.candidate
+            elif self.lead and self.finder.takes_back(clue, self.lead):
+                self.lead = None  # "Actually, there is no dinosaur"
         return result.possible
 
     def next_question(self, prefix="", changed=False):

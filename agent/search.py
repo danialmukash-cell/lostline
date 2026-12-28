@@ -160,6 +160,26 @@ ELSEWHERE = re.compile(
 REFERS_BACK = re.compile(
     r"(?:and |then )?(?:its?|theyre|that|this|they|those|one|i \w+ (?:it|them|that))\b"
 )
+# "There is no dinosaur", "it's not a dinosaur": what follows is not there.
+_LEAVES_IT = (
+    r"(?! (?:need|doubt|question|idea|problem|one|way|matter|other|more|better|photo|picture|proof|the|it|its|that|this|"
+    r"i|my|they|there|theres|a|an)\b)"
+)
+NOT_THERE = re.compile(
+    rf"\b(?:(?:no|without){_LEAVES_IT}|"
+    r"(?:(?<!\bi )(?:doesnt|didnt|does not|did not|dont|do not|hasnt|havent|never) (?:\w+ )?|no longer )(?:have|has|had|got)|"
+    rf"(?:isnt|wasnt|arent|werent|not) (?:really |actually )?(?:an?|any|the)(?! (?:{COLOR}|big|small|large|little|tiny|new|old)\b)|"
+    r"(?:dont|do not|didnt) (?:think|believe) (?:there|theres|it|its|that|they)|"
+    r"(?:forget|ignore|(?:wrong|mistaken|confused) about|(?:mistake|mixed up) (?:about|with)) (?:the|that|a))\b"
+)
+# "The dinosaur was a mistake": what stands before is not there.
+WAS_NOT = re.compile(
+    r"\b(?:(?:isnt|wasnt|arent|werent|not) (?:there|mine|on (?:it|this|that|my)|from this)|(?:was|is) (?:a mistake|wrong))\b"
+)
+# "The dinosaur's tail fell off" leaves the dinosaur.
+PIECE_OF = re.compile(
+    r"\b(?:legs?|arms?|tail|eyes?|ears?|foot|feet|nose|wings?|part|piece|bit|half|corner)\b"
+)
 NEXT_CLAUSE = re.compile(r"\band (?=(?:it|its|theres|there|has|the|an?|on)\b)")
 
 
@@ -188,6 +208,19 @@ def claims(clue):
             elif part and not ELSEWHERE.search(part):
                 kept.append(part)
     return kept
+
+
+def denied(clue):
+    """The words of a clue for what the item does not have, or has no longer."""
+    text = clue.lower().replace("’", "'").replace("'", "")
+    for piece in re.split(r"[,.;:!?]+|\b(?:but|except|although|though|however)\b", text):
+        for part in NEXT_CLAUSE.split(norm(piece)):
+            if m := NOT_THERE.search(part):
+                yield part[m.end() :]
+            elif m := WAS_NOT.search(part):
+                yield part[: m.start()]
+            elif GONE.search(part) and not PIECE_OF.search(part):
+                yield part
 
 
 # Things that people hang, pin and print on what they carry. A word of a clue that is closer to
@@ -290,23 +323,36 @@ class Finder:
         words = text.split()
         if not words:
             return "", 0.0, 0.0
+        feature = self.names(words, record)
         # The whole clue, its parts, and windows of a long one: a mark mentioned at the
         # end of a long description must not be averaged away.
         chunks = [text, *(k for k in kept if len(k.split()) > 1)]
         chunks += [" ".join(words[i : i + 8]) for i in range(0, max(0, len(words) - 4), 4)]
+        mark = float(np.max(self.vectors(chunks) @ self.evidence[record["id"]].T))
+        # One word is no sentence, so compare it with the feature alone.
+        return text, feature if len(set(words) - STOP) == 1 else mark, feature
+
+    def names(self, words, record):
+        """How closely a word or a pair of words names the distinctive feature of the record."""
         pieces = [
             " ".join(pair)
             for n in (1, 2)
             for i in range(len(words) - n + 1)
             if not STOP.issuperset(pair := words[i : i + n])
-        ] or [text]
-        mark = float(np.max(self.vectors(chunks) @ self.evidence[record["id"]].T))
+        ] or [" ".join(words)]
         named = self.vectors(pieces)
         near = np.max(named @ self.features[record["id"]].T, axis=1)
         other = np.max(named @ self.others[record["id"]].T, axis=1)
-        feature = float(np.max(np.where(near > other, near, 0)))
-        # One word is no sentence, so compare it with the feature alone.
-        return text, feature if len(set(words) - STOP) == 1 else mark, feature
+        return float(np.max(np.where(near > other, near, 0)))
+
+    def takes_back(self, clue, code):
+        """Whether these words deny the feature of a record that an earlier clue has named."""
+        record = next(x for x in self.catalog if x["id"] == code)
+        return any(
+            self.names(words, record) >= self.FEATURE
+            for part in denied(clue)
+            if (words := self.unlike[code].sub(" ", everyday(part)).split())
+        )
 
     def find(self, item, color, route, clue=""):
         colors = alike(color.split())

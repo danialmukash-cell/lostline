@@ -20,6 +20,8 @@ const privacy = (() => {
     /\b(?:phone|call|text|card|account|passport|license|licence|id|zip|mobile|cell|pass(?:word|code)|pin)\b/i;
 
   function isReference(text, asked = false) {
+    // "Check my report 25623406, email me at ..." is private in spite of its reference.
+    if (PRIVATE.test(text.replace(/\d/g, " "))) return false;
     const words = text
       .toLowerCase()
       .replace(/['’]/g, "")
