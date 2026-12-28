@@ -47,7 +47,7 @@ The CLI is also available. From the same environment and database as the server,
 
 ## Hostless deployment
 
-Use the repository Dockerfile with [hostless.yaml](hostless.yaml). The single web replica uses up to 0.1 vCPU and 256 MiB RAM. Create a PostgreSQL database with 0.2 vCPU, 256 MiB RAM and 512 MiB storage in the same project. Link its connection string as the runtime secret `DATABASE_URL`. Set a separate `LOSTLINE_DESK_PASSWORD` for staff. The hosted app needs no local data disk when connected to PostgreSQL. Local runs without a database URL keep using SQLite.
+Use the repository Dockerfile with [hostless.yaml](hostless.yaml). The single web replica uses up to 0.09 vCPU and 256 MiB RAM. Create a PostgreSQL database with 0.2 vCPU, 256 MiB RAM and 512 MiB storage in the same project. Link its connection string as the runtime secret `DATABASE_URL`. Set a separate `LOSTLINE_DESK_PASSWORD` for staff. The hosted app needs no local data disk when connected to PostgreSQL. Local runs without a database URL keep using SQLite.
 
 Check `/health`, file a fictional report and verify its reference again after a restart. Set `PUBLIC_BASE_URL` to the actual HTTPS origin and add `TWILIO_AUTH_TOKEN` only when enabling phone calls. Keep all credentials outside the repository. To exercise the optional PostgreSQL integration test locally, set `TEST_PG_URL` to a disposable PostgreSQL database before running the test suite.
 
