@@ -2341,3 +2341,250 @@ class WithoutPunctuation(Conversation):
         call = self.talk("red suitcase bus 7", "a green ribbon", "its yellow not green")
         self.assertEqual(call.label, "red suitcase")
         self.assertIn("yellow", call.notes)
+
+
+class PlainFallback(Conversation):
+    """When no exact rule fits, the plain reading of a color, a correction or a route is used."""
+
+    JACKET, RED_CASE = "I left my blue jacket on Line 2.", "I left my red suitcase on Bus 7."
+
+    def check(self, cases):
+        for lines, label, *rest in cases:
+            with self.subTest(lines):
+                call = self.talk(*([lines] if isinstance(lines, str) else lines))
+                self.assertEqual(
+                    [call.label, call.route, call.lead][: 1 + len(rest)], [label, *rest]
+                )
+
+    def test_a_color_in_running_speech(self):
+        self.check(
+            [
+                ("i left my jacket on bus five its black its got a hood", "black jacket", "Bus 5"),
+                (
+                    "i left my umbrella on line one its black its got a duck handle",
+                    "black umbrella",
+                    "Line 1",
+                    None,
+                ),
+                ("i left my jacket on bus five its black do you have it", "black jacket"),
+                (
+                    "i lost my wallet on line two brown um it has a fox on it",
+                    "brown wallet",
+                    "Line 2",
+                    "W-031",
+                ),
+                ("i left my backpack on line one this morning black", "black backpack"),
+                (
+                    "hi i think i left my jacket on line three like a black leather one",
+                    "black jacket",
+                ),
+                ("My boy left his baseball cap on Line 2, a white cap.", "white hat"),
+                ("I lost my keys on Line 2. They're gold colored.", "gold keys"),
+                ("I left my handbag on Line 1. It's a brown bag.", "brown handbag"),
+                ("a brown no black jacket line one", "black jacket"),
+                (["i left my charger and my hoodie on line 2", "the hoodies green"], "charger"),
+                ("its a blue no black backpack with a white moon line one", "black backpack"),
+                ("I lost a blue scarf, well, green really, on Line 1.", "green scarf"),
+                (
+                    ["i lost my wallet and my phone", "just the wallet for now its brown"],
+                    "brown wallet",
+                ),
+                ("I lost my scarf on Line 1. It's cream, well, white really.", "white scarf"),
+                ("its orange my backpack and theres a dinosaur on it line two", "orange backpack"),
+                ("its red the jacket and i was on bus nine", "red jacket"),
+                ("i left my jacket on line three its a black puffer one", "black jacket"),
+                ("i left my jacket on line one its blue well no black", "black jacket"),
+                ("i left my scarf on line two its pink or red more like red", "red scarf"),
+                ("I lost a scarf on Line 1. It's blue. Well, more green actually", "green scarf"),
+                ("I left my notebook on Tram 6, black cover.", "black book"),
+                (
+                    "My father left his walking stick on Line 1. It's brown wood.",
+                    "brown walking stick",
+                ),
+                (
+                    "My laptop was in a red bag, the laptop itself is black, I left it on Bus 7.",
+                    "black laptop",
+                ),
+                ("I lost my ring on Line 2, I took it off to put on hand cream.", "ring"),
+                (
+                    "I lost my phone on Line 3, it's black. Actually, white tape on the back.",
+                    "black phone",
+                ),
+                ("I left my jacket on Bus 5, it has a red lining and a white zip.", "jacket"),
+                ("i left my suitcase on bus 7 my wife has a green one", "suitcase"),
+                ("i lost my hat on the green line", "hat"),
+            ]
+        )
+
+    def test_a_correction_with_a_mark_in_the_same_breath(self):
+        self.check(
+            [
+                (
+                    "i lost my wallet no sorry my phone on line three its black it has a daisy sticker",
+                    "black phone",
+                    "Line 3",
+                    "P-012",
+                ),
+                (
+                    "i left my backpack on line one no wait line two its orange with a green dinosaur on the zipper",
+                    "orange backpack",
+                    "Line 2",
+                    "B-024",
+                ),
+                (
+                    "I left my red suitcase on Bus 6, sorry, Bus 7, with a yellow ribbon on the handle.",
+                    "red suitcase",
+                    "Bus 7",
+                    "S-132",
+                ),
+            ]
+        )
+        call = self.talk("i left my jacket on bus four i mean bus five its black it has a hood")
+        self.assertEqual((call.label, call.route, call.notes), ("black jacket", "Bus 5", "a hood"))
+
+    def test_a_color_corrected_in_other_words(self):
+        self.check(
+            [
+                ([self.JACKET, line], f"{color} jacket", "Line 2")
+                for line, color in [
+                    ("Actually my husband says it was green.", "green"),
+                    ("Sorry, I meant to say green.", "green"),
+                    ("Sorry, I should have said green.", "green"),
+                    ("Actually mine was green.", "green"),
+                    ("Sorry, I've just checked and it's black.", "black"),
+                    ("No, sorry, I took the black one today.", "black"),
+                    ("No, wait, I was wearing the red one.", "red"),
+                    ("Wait, the blue one is here at home. It was the black one.", "black"),
+                    ("Sorry, no, the blue one is my husband's. Mine is black.", "black"),
+                    ("Sorry, the one I lost is green.", "green"),
+                    ("Sorry, the jacket I lost was the green one.", "green"),
+                    ("Sorry, that's my other jacket. This one's brown.", "brown"),
+                    ("No, sorry, that's my other one, this one is brown.", "brown"),
+                    ("Sorry, I meant to say green, not blue.", "green"),
+                    ("Actually I had the green one with me.", "green"),
+                    # about something else
+                    ("Actually it has a green zip.", "blue"),
+                    ("Sorry, my dog has a green collar.", "blue"),
+                    ("Actually the buttons are white.", "blue"),
+                ]
+            ]
+        )
+
+    def test_a_route_that_is_said(self):
+        self.check(
+            [
+                ([self.JACKET, line], "blue jacket", route)
+                for line, route in [
+                    ("Sorry, I meant to say Bus 14.", "Bus 14"),
+                    ("No, I'm saying Line 3.", "Line 3"),
+                    ("My wife is saying it was Line 3.", "Line 3"),
+                    ("Sorry, my colleague says it was Line 1.", "Line 1"),
+                    ("Sorry, my ticket says Line 3.", "Line 3"),
+                    ("The lady next to me says it was Line 3.", "Line 3"),
+                    ("Everyone here is saying it was Line 3.", "Line 3"),
+                    ("Sorry, she now says it was Line 3.", "Line 3"),
+                    ("What I'm saying is Line 3, not Line 2.", "Line 3"),
+                    ("Wait, it says here Line 3.", "Line 3"),
+                    ("Sorry, I'm looking at my ticket, it says Line 3.", "Line 3"),
+                    ("It has a sticker that says Line 3.", "Line 2"),
+                    ("There is a label on it, it says Line 3.", "Line 2"),
+                ]
+            ]
+            + [("I lost white gloves, Line two, two.", "white gloves", "Line 2")]
+        )
+
+    def test_what_it_fell_out_of(self):
+        self.check(
+            [
+                (
+                    "My phone dropped out of my jacket on Line 1. It's black.",
+                    "black phone",
+                    "Line 1",
+                ),
+                ("My keys dropped out of my backpack on Line 3.", "keys", "Line 3"),
+                (
+                    "I left my gym bag on Line 2, it's black, and my towel is in it.",
+                    "black gym bag",
+                    "Line 2",
+                ),
+                ("I dropped my hat on Line 2.", "hat", "Line 2"),
+            ]
+        )
+
+    def test_the_mark_in_other_words(self):
+        bag = "I left my orange backpack on Line 2."
+        self.check(
+            [
+                ([bag, line], "orange backpack", "Line 2", lead)
+                for line, lead in [
+                    ("What makes it special is the dinosaur on the zipper.", "B-024"),
+                    ("What I remember is a little dinosaur on the zipper.", "B-024"),
+                    ("How do I describe it, there's a dinosaur on the zipper.", "B-024"),
+                    (
+                        "What makes it special... my son clipped a plastic dinosaur on the zipper.",
+                        "B-024",
+                    ),
+                    ("Dinosaur, green.", "B-024"),
+                    ("There's a guitar pin on it and my laptop inside.", "B-036"),
+                    ("The tag came off so I put a dinosaur keychain on it instead.", "B-024"),
+                    ("A dinosaur keychain, one of its legs is missing.", "B-024"),
+                    ("There was a dinosaur on it but somebody stole it.", None),
+                    ("There was a dinosaur on it, but it got stolen.", None),
+                    ("It had a dinosaur on it but he lost it at school.", None),
+                    ("There was a dinosaur on it but he gave it to a friend.", None),
+                    ("There was a dinosaur keychain on it but my son took it off.", None),
+                    (
+                        "The dinosaur keychain was stolen a while ago, so now there's nothing on it.",
+                        None,
+                    ),
+                ]
+            ]
+        )
+
+    def test_the_color_of_the_mark_does_not_repaint_the_item(self):
+        for lines, label in [
+            (
+                [self.RED_CASE, "There's a ribbon.", "Actually mine is yellow, the ribbon."],
+                "red suitcase",
+            ),
+            (
+                [
+                    self.RED_CASE,
+                    "A yellow ribbon.",
+                    "My wife's suitcase has a blue ribbon, mine is yellow.",
+                ],
+                "red suitcase",
+            ),
+            (
+                [
+                    "I lost my white water bottle on Bus 12.",
+                    "A mountain.",
+                    "The mountain has no snow, just purple.",
+                ],
+                "white water bottle",
+            ),
+        ]:
+            with self.subTest(lines):
+                self.assertEqual(self.talk(*lines).label, label)
+        bag, dinosaur = "I left my orange backpack on Line 2.", "A dinosaur on the zipper."
+        call = self.talk(
+            bag, dinosaur, "I have the dinosaur right here so it's not on the backpack."
+        )
+        self.assertIsNone(call.lead)
+
+    def test_the_carrier_of_the_mark_is_gone(self):
+        lost, daisy = "I lost my black phone on Line 3.", "There's a daisy sticker on the case."
+        for line in [
+            "No wait, I peeled that off, there's no sticker anymore.",
+            "Actually no, there's no sticker, sorry.",
+            "Actually I took that sticker off.",
+        ]:
+            with self.subTest(line):
+                self.assertIsNone(self.talk(lost, daisy, line).lead)
+        for line in [
+            "There's no other sticker on it.",
+            "There's no rose sticker on it.",
+            "It's not a sticker, the daisy is printed on.",
+        ]:
+            with self.subTest(line):
+                self.assertEqual(self.talk(lost, daisy, line).lead, "P-012")

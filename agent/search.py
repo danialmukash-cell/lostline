@@ -54,7 +54,7 @@ OTHER = """
 tablet, ipad, kindle, charger, power bank, usb stick, memory stick, passport, id card, credit card, bank card,
 bus pass, travel card, drivers license, driving licence, documents, papers, folder, binder, envelope, letter,
 package, parcel, box, gloves, glove, mittens, ring, earrings, earring, necklace, bracelet, brooch, jewelry, shoes,
-shoe, boots, sneakers, socks, sweater, jumper, cardigan, blazer, shirt, dress, belt, tie, shawl, beret, blanket,
+shoe, boots, sneakers, trainers, slippers, sandals, jeans, trousers, pants, skirt, socks, sweater, jumper, cardigan, blazer, shirt, dress, belt, tie, shawl, beret, blanket,
 towel, toy, doll, teddy bear, stuffed animal, stroller, pram, car seat, wheelchair, walking stick, cane, crutches,
 helmet, hearing aid, hearing aids, contact lenses, medicine, inhaler, lunch box, lunchbox, coffee cup, travel mug,
 mug, cooler, violin, guitar, trumpet, flute, ukulele, skateboard, scooter, bicycle, bike, drone, speaker,
@@ -157,7 +157,7 @@ _FROM_PLACE = r" (?:of )?(?:the|my|a) (?:\w+ )?(?:seat|lap|bench|shelf|rack|tabl
 GONE = re.compile(
     rf"\b(?:used to|(?:fell|fallen|came|come|broke|broken|wore|worn|peeled|rubbed|snapped|torn|tore|washed|faded) (?:{_OFF})(?!{_FROM_PLACE})|"
     rf"(?:took|taken|cut|ripped|peeled|tore|pulled) (?:\w+ ){{0,4}}off|(?:removed|threw away|lost) (?:it|that|them|the)|"
-    rf"(?:(?:my|the|an) other|another|a different) {_THINGS}|my old one|got lost|threw (?:\w+ ){{1,4}}away|had to take (?:\w+ ){{1,4}}off)\b|"
+    rf"(?:(?:my|the|an) other|another|a different) {_THINGS}|my old one|got lost|(?:was|were|got|been) stolen|threw (?:\w+ ){{1,4}}away|had to take (?:\w+ ){{1,4}}off)\b|"
     # "The dinosaur's gone", but not "it's gone"
     r"\b(?!(?:its|is|was|has)\b)\w+s gone\b|"
     r"(?<!bag )(?<!backpack )(?<!phone )(?<!wallet )(?<!umbrella )(?<!suitcase )(?<!keys )(?<!headphones )(?<!bottle )"
@@ -169,7 +169,7 @@ ELSEWHERE = re.compile(
     r"(?<!the )\binside\b(?! (?:flap|corner|cover))"
 )
 REFERS_BACK = re.compile(
-    r"(?:and |then )?(?:its?|theyre|that|this|they|those|one(?! \w+ (?:is|are|was|were)\b)|i \w+ (?:it|them|that))\b"
+    r"(?:and |then )?(?:its?|theyre|that|this|they|those|one(?! of\b| \w+ (?:is|are|was|were)\b)|i \w+ (?:it|them|that))\b"
 )
 # "There is no dinosaur", "it's not a dinosaur": the thing that follows is not there.
 _A = r"(?: (?:an?|any|the|that|my)\b)?"
@@ -225,11 +225,23 @@ FEARED = re.compile(
 PUT_BACK = re.compile(
     r"\b(?<!never )(?<!didnt )(?<!couldnt )(?<!not )(?<!cant )(?:put|glued|sewed|sewn|stuck|clipped|tied|taped|pinned) (?:it|them|that|the \w+) back\b"
 )
-NEXT_CLAUSE = re.compile(r"\band (?=(?:it|its|theres|there|has|the|an?|on|one)\b)")
+NEXT_CLAUSE = re.compile(
+    r"\bso (?=(?:i|we|my|now|its?)\b(?! not\b| (?:just )?(?:had|took|removed|cut|peeled)\b))|\band (?=(?:it|its|theres|there|has|the|an?|on|one)\b)"
+)
 
 
 _ONE_SIDE = re.compile(
     r"\b(left|right)(?: \w+)? (?:one|side|ear|earcup|cup|half|strap|handle|wheel)\b"
+)
+
+
+# "There is no sticker anymore", "I took that sticker off", but not "no rose sticker".
+_CARRIER = re.compile(
+    r"\b(?:stickers?|keychains?|keyrings?|pins?|badges?|patch|ribbons?|tape|charms?)\b"
+)
+_ONLY_CARRIER = re.compile(
+    rf" ?(?:(?:actually|i|we|he|she|they|it|has|have|had|took|taken|peeled|removed|lost|the|that|this|a|any|my) )*{_CARRIER.pattern}"
+    r"(?: (?:is|was|has|fell|came|come|off|away|out|gone|anymore|any ?more|now|on|it|them|sorry|there|at all|myself))* ?"
 )
 
 
@@ -245,9 +257,17 @@ def everything_said(clue):
     )
 
 
+# "There was a dinosaur on it but somebody stole it", "... but it broke".
+_THEN_GONE = re.compile(
+    r"\b(?:theres|there (?:was|were|is)|(?:it|they) (?:had|has|have))\b[^.;!?]*?\b(?:but|until|till)\b[^.;!?]*?"
+    r"\b(?:(?:stole|lost|broke|gave|sold|threw|took|removed|cut|ripped|swapped) (?:it|them|that)|"
+    r"(?:it|they|that) broke|(?:got|was|were|been) (?:stolen|lost|broken|removed))\b[^,.;!?]*"
+)
+
+
 def claims(clue):
     """The parts of a clue that say what the item has. A denied mark is not evidence for it."""
-    text = everything_said(clue)
+    text = _THEN_GONE.sub(" ", everything_said(clue))
     kept = []
     for piece in re.split(r"[,.;:!?]+|\b(?:but|except|although|though|however)\b", text):
         piece = norm(piece)
@@ -259,7 +279,9 @@ def claims(clue):
         if not piece:
             continue
         doubtful = any(p.search(piece) for p in (GONE, NEGATION, ELSEWHERE))
-        for part in NEXT_CLAUSE.split(piece) if doubtful else [piece]:
+        # "A guitar pin on it and my laptop inside"
+        cut = re.compile(r"\band\b") if ELSEWHERE.search(piece) else NEXT_CLAUSE
+        for part in cut.split(piece) if doubtful else [piece]:
             part = part.strip()
             if GONE.search(part):
                 if REFERS_BACK.match(part):
@@ -418,6 +440,10 @@ class Finder:
         other = np.max(named @ self.others[record["id"]].T, axis=1)
         return float(np.max(np.where(near > other, near, 0)))
 
+    def motif(self, text):
+        """Whether these few words name the feature of any record: "dinosaur", "guitar pin"."""
+        return any(self.mentions(text, x["id"]) for x in self.catalog)
+
     def mentions(self, text, code):
         """Whether these words name the feature of a record, in whatever sense."""
         return self.names(everyday(norm(text)).split(), self.record(code)) >= self.FEATURE
@@ -429,6 +455,13 @@ class Finder:
         side = _ONE_SIDE.search(norm(clue))
         if side and side[1] not in norm(" ".join(record["marks"])).split():
             return False
+        marks = norm(" ".join(record["marks"]))
+        # "It's not a sticker, the daisy is printed on"
+        if not self.mentions(clue, code) and any(
+            _ONLY_CARRIER.fullmatch(x) and _CARRIER.search(x)[0].rstrip("s") in marks
+            for x in denied(clue)
+        ):
+            return True
         return any(
             self.names(words, record) >= self.FEATURE
             for part in denied(clue)

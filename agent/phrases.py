@@ -47,6 +47,15 @@ COLOR = "(?:" + "|".join(sorted(COLORS, key=len, reverse=True)) + ")"
 SHADE = "(?:dark |light |bright |pale |deep )?"
 
 
+_FIRST_COLOR = re.compile(
+    rf"(?<!\bno )(?<!\bnot )\b{SHADE}{COLOR}(?: or {SHADE}{COLOR})?[,.]*"
+    r"(?: (?:(?:well|no|sorry|or rather|rather|actually|i mean)[,.]*(?: (?:its|it's|it was))?(?: more(?: like)?)?|more like))+ "
+    rf"(?={SHADE}{COLOR}\b(?! (?:tape|stickers?|ribbons?|patch|pins?|stripes?|straps?|zips?|zippers?|letters|dots|laces|buttons?|lining)\b))",
+    re.I,
+)
+_WELL_COLOR = re.compile(
+    rf"(?<!\bas),? well,? (?:more )?({SHADE}{COLOR}),? (?:really|actually)\b", re.I
+)
 _RARE = re.compile(r"\b(?:cream|ivory|tan|violet|lilac|lavender|plum|mauve|olive)\b")
 
 
@@ -109,6 +118,13 @@ _OFFICE = re.compile(
 def without_office(raw):
     """ "Is this the lost property?" names the desk, not something that was lost."""
     return _OFFICE.sub("desk", raw)
+
+
+def corrected(raw):
+    """The last word of "cream, well, white", "a brown no black jacket" and "Line two, two"."""
+    raw = _FIRST_COLOR.sub("", raw)
+    raw = _WELL_COLOR.sub(r", no, \1", raw)
+    return _TWICE.sub(r"\1", raw)
 
 
 def words_between(raw, start, end=None):
@@ -648,7 +664,7 @@ is_finished = spoken_only(
 
 LOSS = re.compile(
     r"\b(?:lost(?! (?:sight|track|count|touch|interest|my way)\b)|left(?! (?:side|ear|strap|cup|hand|one|pocket|wheel|earcup|earpiece|earphone|corner|shoulder|handle)\b)|"
-    r"forgot(?! to\b)|forgotten|misplaced|dropped|losing|leaving|missing|stolen|stole|(?:cant|cannot|couldnt|can not) find|"
+    r"forgot(?! to\b)|forgotten|misplaced|dropped(?! (?:out|off|down|from|between|behind|onto)\b)|losing|leaving|missing|stolen|stole|(?:cant|cannot|couldnt|can not) find|"
     r"looking for|havent found|found my)\b"
 )
 # "I realized I don't have my phone" is a loss only next to a thing, not next to a reference.
@@ -660,7 +676,8 @@ _WAS = r"(?:is|are|was|were|went|got|has|have|had|been|must|might|may|could|just
 WENT = re.compile(
     rf"\b(?:{_WAS} )+(?:gone|missing|stolen|lost|forgotten|nowhere|left|not (?:there|here|with me)|"
     r"fell|fallen|slipped|disappeared|vanished)\b|"
-    r"\b(?:fell|slipped|disappeared|vanished)\b|\bgone(?=$| (?:on|from|in|at)\b)"
+    r"\b(?:fell|slipped|disappeared|vanished|(?:dropped|slid|tumbled|rolled) (?:out|off|down|from|between|behind))\b|"
+    r"\bgone(?=$| (?:on|from|in|at)\b)"
 )
 OWN_LOSS = re.compile(
     r"\b(?:i|we|ive|weve) (?:(?:also|just|have|had|must|may|might|accidentally|probably|actually|really|think|i) )*"
@@ -860,7 +877,19 @@ _ASKS = re.compile(
 )
 
 
+# "What makes it special is the dinosaur", "how do I describe it, there's a fox" ask nothing either.
+_TELLS = re.compile(
+    LEAD
+    + r"(?:what (?:makes|sets|stands|sticks|helps|else|i (?:do |can |also )?(?:remember|recall|noticed?|say|tell))\b.*"
+    r"\b(?:is|are|was|were|its|theres|there is|it has)|"
+    r"what (?:makes|sets) (?:it|them|mine) (?:special|different|unique|apart|stand out)(?: \w+){3,}|"
+    r"how (?:do|can|should|would|could) i (?:describe|put|say|explain)\b.*\b(?:its|theres|there is|it has)) \w"
+)
+
+
 def other_question(text):
+    if _TELLS.match(text):
+        return False
     return bool(_OTHER_QUESTION.match(text)) and (
         not _PLACE.match(text) or bool(_ASKS.search(text))
     )
@@ -1113,6 +1142,7 @@ NUMBER = (
 # "Not two, three" names two numbers, not twenty-three.
 NOT_NUMBER = re.compile(rf"\bnot (?:number )?(?:\d{{1,3}}[a-f]?|{_t} {_o}|{_t}|{_te}|{_o})\b")
 _ORDINAL = r"(?:\d{1,3}(?:st|nd|rd|th)|" + "|".join(_ORDINALS) + ")"
+_TWICE = re.compile(rf"\b({NUMBER})[,.]+ \1\b", re.I)
 _VEHICLE = "(?:line|metro|subway|train|bus|route|tram|streetcar)"
 # "On the train two hours ago" names no line.
 _NOT_A_ROUTE = (
@@ -1171,11 +1201,32 @@ _NEGATED = re.compile(
 _WRITTEN = re.compile(
     r"\b(?:says?|saying|said on it|reads?|reading|written|printed|logo|label|sticker)(?: (?!on\b|in\b)\w+){0,2} ?$"
 )
-# "My husband says it was Line 1" is no label.
+# "My husband says it was Line 1", "I meant to say Bus 14", "it says Line 3 on my ticket" are no labels.
+_ON_IT = r"(?:stickers?|labels?|tags?|badges?|patch(?:es)?|pins?|logos?|prints?|key ?(?:chains?|rings?)|cards?|notes?|it|that|which)"
 _TOLD_BY = re.compile(
-    rf"\b(?:he|she|they|(?:my|our) (?:{_HOLDER})|(?:my|the) (?:ticket|app|driver|conductor|map)) says?"
-    r"(?: (?:that|it|it was|i was|its|we were))* ?$"
+    r"\b(?:to say|(?:im|i am|i was|hes|shes|theyre|he|she|they|every(?:one|body)|some(?:one|body)|people)(?: (?:just|now|here|is|are))* (?:says?|saying)|"
+    r"(?:my|our|his|her|the|a) (?:\w+ ){1,5}(?<!\bit )(?:is |was )?(?:says?|saying))"
+    r"(?: (?:that|it|is|was|it is|it was|i was|its|we were|now|here))* ?$"
 )
+_LABEL_SAYS = re.compile(
+    rf"\b{_ON_IT} (?:on it |on the \w+ )?(?:is |was )?(?:says?|saying)(?: \w+){{0,3}} ?$"
+)
+_SOURCE = re.compile(
+    r"\b(?:tickets?|receipt|app|maps?|email|message|timetable|schedule|board|website)\b"
+)
+
+
+def _is_label(text, before):
+    """Whether the route at the end of `before` is only written on the thing that was lost."""
+    if (
+        not _WRITTEN.search(before)
+        or _SOURCE.search(text)
+        or re.search(r"\bit says here\b", before)
+    ):
+        return False
+    return bool(_LABEL_SAYS.search(before)) or not _TOLD_BY.search(before)
+
+
 _TRANSFER = re.compile(
     r"\b(?:chang\w+|transferr?\w*|switch\w*|then|before|wait\w*|connect\w*|on my way|heading|caught|catch|to get)\b"
 )
@@ -1232,8 +1283,7 @@ def route_spans(text, answering=False):
     return sorted(
         s
         for s in spans
-        if not _NEGATED.search(before := text[: s[0]])
-        and (_TOLD_BY.search(before) or not _WRITTEN.search(before))
+        if not _NEGATED.search(before := text[: s[0]]) and not _is_label(text, before)
     )
 
 
@@ -1380,8 +1430,69 @@ _COLOR_ALONE = re.compile(
     rf"{SHADE}(?P<c>{COLOR})(?: and {SHADE}(?P<d>{COLOR}))?(?: (?:ones?|colou?r|by the way|i think))*"
 )
 _COLOR_ONE = re.compile(
-    rf"\b(?:the|a|big|small|large|little|old|new) {SHADE}(?P<c>{COLOR}) ones?\b"
+    rf"\b(?<!has )(?<!have )(?<!had )(?:the|a|big|small|large|little|old|new) {SHADE}(?P<c>{COLOR}) ones?\b"
 )
+
+
+# Words of a closed class: after them, "its black do you have it", the color stands on its own.
+_FUNCTION = set(
+    "one ones i im ive we weve he she it its theres there they theyre theyve you your my our his her the a an this that "
+    "these those and but so because or if when while where with without on in at to from for of by near about around do "
+    "does did dont can could would will please have has had is was are were be like just also too maybe really probably "
+    "actually definitely sorry thanks thank last yesterday today tonight earlier ago somewhere not no yes yeah ok okay "
+    "well size made looks instead then now still wood".split()
+)
+_BESIDE_COLOR = re.compile(rf"^(?: (?:{_SIZE}|{_MATERIAL}|{COLOR}|and|colou?red|colou?r))*")
+_WHOSE = re.compile(
+    r"\b(?:the|my|our|his|her|its|their) (?:\w+ ){0,2}?(\w+) (?:(?:is|are|was|were) )(?:\w+ )?$"
+)
+
+
+def free_colors(text, names):
+    """The plain reading, for want of a better one: colors that no other thing in the text claims."""
+    found = []
+    for m in re.finditer(rf"\b{COLOR}\b", text):
+        before, after = text[: m.start()], _BESIDE_COLOR.sub("", text[m.end() :]).split()
+        if after[1:2] in (["one"], ["ones"]):
+            after = after[1:]  # "A black puffer one"
+        if after and after[0] not in _FUNCTION and after[0] not in names:
+            continue
+        if re.match(
+            r"ones? (?:is|are|was|were) (?!missing|gone|lost|mine|the\b|it\b)", " ".join(after)
+        ):
+            continue  # "The blue one is at home"
+        if m[0] == "cream" and re.search(r"\b(?:hand|ice|sun|face|shaving|whipped) $", before):
+            continue
+        mine = re.search(rf"\b(?:i|we|he|she) had (?:the|my) {SHADE}$", before)
+        if mine and after[:1] == ["one"]:
+            found.append(COLORS[m[0]])
+            continue
+        # "The one I lost is green"
+        before = re.sub(
+            r"\b(?:that )?(?:i|we|he|she|they) (?:lost|left|had|took|mean|want) (?=(?:is|was|are|were)\b)",
+            "",
+            before,
+        )
+        whose = _WHOSE.search(before)
+        if whose and whose[1] not in names | {
+            "it",
+            "mine",
+            "itself",
+            "one",
+            "thing",
+            "color",
+            "colour",
+            "that",
+        }:
+            continue  # "The buttons are white"
+        if re.search(
+            rf"\b(?:has|have|had|with|without|got|theres|there is|not|no|never|isnt|wasnt|arent|werent)(?: an?| the| really)? {SHADE}$"
+            r"|\b(?:old|other|(?!this )\w+s) one (?:is|was) $",
+            before,
+        ):
+            continue
+        found.append(COLORS[m[0]])
+    return found
 
 
 _FRAMES = re.compile(rf"\b(?P<c>{COLOR}) (?:frames?|rims?)\b")

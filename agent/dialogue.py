@@ -140,6 +140,12 @@ _KEPT_IN = re.compile(
     r"(?:(?!(?:and|or|but|so|when|while|my|our|the|an?|it|they|i|we|is|was|were|are)\b)\w+ ){0,2}?"
     rf"(?:{NOUN_WORDS}|bags?|pockets?|hands?|lap|seat|rack|shelf|table|floor)\b(?: pockets?\b)?(?: of (?:my|the) \w+)?"
 )
+# "I left my gym bag, my towel is in it": the bag was lost.
+_IN_IT = re.compile(
+    r"\b(?:and |with )?(?:my|the|an?|some) (?:(?!(?:my|the|its?|on|is|are|was|were)\b)\w+ ){1,6}"
+    r"(?:is|are|was|were) (?:all |still |also )?(?:in it|inside|in there|in them)\b"
+)
+TOLD = re.compile(r"\b(?:says?|said|saying|thinks?|mine|should have|meant|remember|sure)\b")
 # "I lost the guitar pin" is about a mark.
 ON_IT = re.compile(
     r" (?:pin|badge|patch|sticker|decal|charm|key ?chain|key ?ring|toy|print|logo)s?\b"
@@ -147,6 +153,9 @@ ON_IT = re.compile(
 # "It's yellow, the ribbon"
 LAST_COMES_THE_PART = re.compile(
     rf"^(?:its|it is|theyre) {SHADE}{COLOR} the (\w+)\b(?! (?:is|was|are|were|isnt|has)\b)"
+)
+_MARK_FOLLOWS = re.compile(
+    r"(?<=\w) (?:with|(?:that|which|and it|it|they) (?:has|have|had)|its got|theres|there is)\b"
 )
 _SAID_AGAIN = re.compile(
     r"(?<!its)(?<!is)(?<!was)(?<!theyre)(?<!are)(?<!were)(?<!and)(?<!not) (?=(?:its|it is|it was|theyre|they are|an?) )"
@@ -222,7 +231,7 @@ NOT_AN_ITEM = re.compile(
     r"you|we|me|he|she|they|something|it|things|stuff|item|thing|everything|anything|nothing|one|that|them|this|here|"
     r"there|mind|wrong|number|again|later|today|tomorrow|line|bus|report|reference|know|think|try|hear|out|thats|its|"
     r"im|ill|id|ive|names?(?! (?:tag|badge|plate)\b)|problem|question|address|email|all|set|done|finished|skip|pass|unknown|none|nope|nah|dunno|cancel|stop|mine|favorite|own|also|old|"
-    rf"since|after|before|during|until|(?:{say.PERSON})s?)\b|"
+    rf"since|after|before|during|until|says?|said|saying|told|thinks?|(?:{say.PERSON})s?)\b|"
     r"\b(?:mistakes?|bad|fault|error|apolog(?:y|ies)|goodness|god|gosh)$"
 )
 
@@ -270,7 +279,9 @@ def names_a_thing(text):
 
 def without_places(text):
     """Blanks for "in my jacket pocket", so that the other words keep their positions."""
-    return _KEPT_IN.sub(lambda m: " " * len(m[0]), text)
+    for other in (_IN_IT, _KEPT_IN):
+        text = other.sub(lambda m: " " * len(m[0]), text)
+    return text
 
 
 class Call:
@@ -992,6 +1003,13 @@ class Call:
         said = [text[a:b] for a, b, kind in nouns_in(text) if self.item and kind == self.item]
         return {w for w in (self.item, *self.item.split()[-1:], "bag", *own, *said) if w}
 
+    def own_names(self, text):
+        """`names` where "a red bag" is another thing than the laptop in it."""
+        names = self.names(text) - (set() if BAGS.search(self.item) else {"bag"})
+        return names | (
+            {"cover"} if self.item in ("book", "notebook", "passport", "diary") else set()
+        )
+
     def about_part(self, clause):
         """ "The handle is not brown", but not "the boots are not brown"."""
         thing = (
@@ -1009,12 +1027,11 @@ class Call:
         asking_detail = self.stage in ("detail", "retry")
         corrected = marked
         marked = marked or not asking_detail
-        if KEPT.match(text):
-            return "", ""  # "They're on a ring with a small tower"
+        if KEPT.match(text) or re.search(r"\bmy other\b", text):
+            return "", ""  # "They're on a ring with a small tower", "that's my other one"
         its = re.match(r"(?:its|it is|it was|thats|that was|theyre|they are|they were)\b", text)
         text = re.sub(rf"\bmore ({SHADE}{COLOR}) than {SHADE}{COLOR}\b", r"\1", text)
-        if cut := re.search(r"(?<=\w) (?:with|that has|which has|and it has)\b", text):
-            text = text[: cut.start()]
+        text = _MARK_FOLLOWS.split(text)[0]
         current = "|".join(map(re.escape, sorted(self.names(text), key=len, reverse=True)))
         subject = re.compile(
             rf"^(?:{current}|item|colou?r|thing)(?: itself)? (?:is|was|are|were|should be)\b ?"
@@ -1141,6 +1158,8 @@ class Call:
 
     def take_facts(self, raw, text):
         """Read item, color, route and clue from a sentence, then ask the next question."""
+        raw = say.corrected(raw)
+        text = norm(raw)
         known, old = bool(self.item), (self.item, self.color, self.route)
         # "I said jacket, but it's a vest": an unknown word may take the place of the item.
         self.renamed = known and any(
@@ -1268,7 +1287,9 @@ class Call:
         if self.item:  # a correction in the same breath
             item, color = self.restated(clauses, marked=True)
             self.replace(item, color)
-            return bool(item or color or route), ""
+            if item or color:
+                return True, self.rest(raw, offset, part, clauses)
+            return bool(route), self.tail(raw, offset, part, 0)
         found = self.find_object(part)
         plain = say.without_routes(part)
         bag = bag_in(plain) if not found else None
@@ -1314,6 +1335,14 @@ class Call:
             or self.color
         )
         self.words = self.own_words(raw, offset, part, start, end)
+        if not self.color:
+            # "It's orange, my backpack"
+            first = re.search(
+                rf"\b(?:its|it is|it was) {SHADE}(?P<c>{COLOR}) (?:my|the|our) $", part[:start]
+            )
+            head = CLUE.split(say.without_routes(without_places(part)[end:]))[0]
+            found = [COLORS[first["c"]]] if first else say.free_colors(head, self.own_names(part))
+            self.color = "".join(found[:1])
         at, again = end, []
         for a, b, kind in nouns_in(part):
             if a <= at or re.match(r" (?:was|were|is|are|has|had|in)\b", part[b:]):
@@ -1395,7 +1424,8 @@ class Call:
             at = a + len(clause)
             if cut and a <= cut.start() < at and CONNECTED.fullmatch(part[a : cut.start()]):
                 break
-            if self.statement(say.without_routes(clause), marked=True) != ("", ""):
+            named = self.named_twice([say.without_routes(clause)], marked=True)
+            if any(self.statement(piece, marked=True) != ("", "") for piece in named):
                 if cut and cut.start() < at:
                     break
                 continue
@@ -1440,7 +1470,7 @@ class Call:
     def named_twice(self, clauses, marked):
         """ "It's a suitcase a small red suitcase" without the comma is two clauses."""
         for clause in clauses:
-            pieces = _SAID_AGAIN.split(say.without_routes(clause))
+            pieces = _SAID_AGAIN.split(_MARK_FOLLOWS.split(say.without_routes(clause))[0])
             twice = len(pieces) > 1 and all(self.statement(x, marked) != ("", "") for x in pieces)
             yield from pieces if twice else [clause]
 
@@ -1453,7 +1483,11 @@ class Call:
         told = re.match(
             r"(?:i|we|he|she) (?:think|believe|guess|checked|remember|said|told)", clause
         )
-        return self.stage in ("detail", "retry") and len(clause.split()) >= 4 and not told
+        if self.stage not in ("detail", "retry") or told:
+            return False
+        # "Dinosaur, green"
+        named = len(clause.split()) <= 3 and self.finder.motif(clause)
+        return len(clause.split()) >= 4 or named
 
     def tail(self, raw, offset, part, end):
         """The mark in a one-breath report: "... on Line 2 with a guitar pin on the flap"."""
@@ -1502,6 +1536,7 @@ class Call:
             color = ""  # "The red one" names a line
         if not item and (lost := self.lost_instead(part)):
             item, color = lost
+        settled = any(self.about_part(clause) for clause in clauses)
         if item and item != self.item:
             # "No guitar", "it's a dog, not a duck", "the guitar isn't brown, it's black" are about
             # the mark.
@@ -1514,10 +1549,10 @@ class Call:
             elif NOR.search(part):
                 item = ""
         elif color and LAST_COMES_THE_PART.search(part) and self.about_part(part):
-            color = ""
+            color, settled = "", True
         elif color and (other := DENIED.search(part)) and COLORS[other["c"]] != self.color:
             if COLORS[other["c"]] in say.colors_in(norm(self.clue)):
-                color = ""  # "It's yellow, not green" is about the ribbon
+                color, settled = "", True  # "It's yellow, not green" is about the ribbon
         if not color and not item:
             denied = DENIED.search(part)
             if denied and COLORS[denied["c"]] == self.color:
@@ -1525,7 +1560,8 @@ class Call:
                     part[: denied.end() + len(re.match(r"(?: \w+)?", part[denied.end() :])[0])]
                 )
                 if not (part_of_it or self.about_mark(part[: denied.start()], clauses)):
-                    self.color = ""
+                    others = say.free_colors(say.without_routes(part), self.own_names(part))
+                    self.color = next((c for c in others if c != self.color), "")
                     return True, ""
             asked_for = re.search(
                 rf"\b(?:for|about) (?:my|the|that|this) {SHADE}(?P<c>{COLOR}) {re.escape(self.item)}\b",
@@ -1535,6 +1571,13 @@ class Call:
                 color = COLORS[asked_for["c"]]  # "Yes, file a report for my red hat"
             elif not self.color:
                 color = self.loose_color(clauses, answering)
+        # "Just the wallet for now, it's brown" after a wallet and a phone
+        named = any(kind == self.item for *_, kind in nouns_in(part))
+        chosen = self.waiting and named and not self.color
+        told = (marked or chosen or TOLD.search(part)) and not CLUE.search(part)
+        if told and not item and not color and not (settled or self.finder.motif(part)):
+            plain = say.free_colors(say.without_routes(part), self.own_names(part))
+            color = next((c for c in reversed(plain) if c != self.color), "")
         self.replace(item, color)
         if item and self.called and self.called != item:
             self.words = [self.called]
