@@ -1672,62 +1672,279 @@ class FifthRound(Conversation):
         self.assertIn("Dune", " ".join(call.clues))
 
 
+# record: (first sentence, mark, "the ...", "a ...", with its color, item)
+MARKED = {
+    "B-024": (BAG, DINO, "dinosaur", "a dinosaur", "a green dinosaur", "backpack"),
+    "B-036": (
+        BAG,
+        "It has a black guitar pin.",
+        "guitar",
+        "a guitar",
+        "a black guitar",
+        "backpack",
+    ),
+    "B-087": (
+        "I left my black backpack on Line 1.",
+        "There is a white moon patch on it.",
+        "moon",
+        "a moon",
+        "a white moon",
+        "backpack",
+    ),
+    "H-011": (
+        "I lost my black headphones on Bus 12.",
+        "There is red tape on the left ear cup.",
+        "red tape",
+        "red tape",
+        "any red tape",
+        "headphones",
+    ),
+    "U-053": (
+        "I left my blue umbrella on Line 1.",
+        "The handle is shaped like a duck.",
+        "duck",
+        "a duck",
+        "a brown duck",
+        "umbrella",
+    ),
+    "K-008": (
+        "I lost my silver keys on Line 3.",
+        "There is an Eiffel Tower keyring on them.",
+        "Eiffel Tower",
+        "an Eiffel Tower",
+        "a little Eiffel Tower",
+        "keys",
+    ),
+    "P-012": (
+        "I lost my black phone on Line 3.",
+        "It has a daisy sticker on the case.",
+        "daisy",
+        "a daisy",
+        "a white daisy",
+        "phone",
+    ),
+    "S-132": (
+        "I left my red suitcase on Bus 7.",
+        "There is a yellow ribbon tied to the handle.",
+        "ribbon",
+        "a ribbon",
+        "a yellow ribbon",
+        "suitcase",
+    ),
+    "W-031": (
+        "I lost my brown wallet on Line 2.",
+        "There is a small fox embossed in the corner.",
+        "fox",
+        "a fox",
+        "a small fox",
+        "wallet",
+    ),
+    "T-071": (
+        "I left my white water bottle on Bus 12.",
+        "It has a sticker of a purple mountain.",
+        "mountain",
+        "a mountain",
+        "a purple mountain",
+        "water bottle",
+    ),
+}
+
+
 class TakenBack(Conversation):
     """A mark that the caller takes back no longer supports a possible match."""
 
-    FIRST = ("I left my orange backpack on Line 2.", "A green dinosaur is hanging from the zipper.")
+    def after_mark(self, check, patterns):
+        """Say each pattern after the mark of each of the ten records."""
+        for code, (first, mark, the, a, colored, item) in MARKED.items():
+            for pattern in patterns:
+                line = pattern.format(the=the, a=a, colored=colored, item=item)
+                with self.subTest(line, code=code):
+                    call = self.talk(first, mark)
+                    self.assertEqual((call.stage, call.lead), ("confirm", code))
+                    known = call.label, call.route
+                    reply = call.turn(line)
+                    self.assertEqual((call.stage, call.label, call.route), ("confirm", *known))
+                    check(call, reply)
+
+    def drops(self, *patterns):
+        def check(call, reply):
+            self.assertIsNone(call.lead)
+            self.assertNotIn("possible match", reply)
+            self.assertGreater(len(call.clues), 1, "the remark is for staff")
+
+        self.after_mark(check, patterns)
+
+    def keeps(self, *patterns):
+        self.after_mark(lambda call, reply: self.assertIsNotNone(call.lead), patterns)
 
     def test_the_lead_goes_with_its_mark(self):
-        for line in [
-            "Actually, there is no dinosaur keychain.",
-            "No, it has no dinosaur.",
-            "Sorry, the dinosaur is on my other bag.",
-            "It doesn't have a dinosaur.",
-            "It doesn't have the green dinosaur any more.",
-            "There isn't a dinosaur on it.",
-            "The dinosaur fell off.",
-            "I took the dinosaur off last week.",
-            "I was wrong about the dinosaur.",
-            "Forget the dinosaur.",
-            "The dinosaur was a mistake.",
-            "The dinosaur isn't on this one.",
-            "I don't think it has a dinosaur.",
-        ]:
-            with self.subTest(line):
-                call = self.talk(*self.FIRST)
-                self.assertEqual(call.lead, "B-024")
-                reply = call.turn(line)
-                self.assertEqual(call.stage, "confirm", reply)
-                self.assertNotIn("possible match", reply)
-                call.turn("Yes, please.")
-                ((_, _, clue, lead),) = self.rows(call)
-                self.assertIsNone(lead)
-                self.assertIn(line.strip(".").split(", ")[-1], clue)
+        self.drops(
+            "Actually, there is no {the}.",
+            "No, it has no {the}.",
+            "It doesn't have {a}.",
+            "It doesn't have the {the} any more.",
+            "It no longer has {a}.",
+            "I don't think it has {a}.",
+            "There isn't {a} on it.",
+            "There isn't {colored} on it.",
+            "There wasn't {colored}.",
+            "There was never {a}.",
+            "It has no tag and no {the}.",
+        )
 
-    def test_other_remarks_keep_the_lead(self):
-        for line in [
+    def test_a_mark_that_is_gone_or_elsewhere(self):
+        self.drops(
+            "The {the} fell off.",
+            "I took the {the} off last week.",
+            "The {the} isn't there.",
+            "The {the} is no longer there.",
+            "The {the} isn't on this one.",
+            "The {the} is not on the {item}.",
+            "The {the} isn't on them.",
+            "Sorry, the {the} is on my other bag.",
+            "The {the} is on my other {item}.",
+            "The {the} is on a different {item}.",
+            "The {the} is on another {item}.",
+            "The {the} is on my wife's {item}.",
+            "There is no {the}. My other {item} has the {the}.",
+        )
+
+    def test_a_mark_that_was_a_mistake(self):
+        self.drops(
+            "I was wrong about the {the}.",
+            "I made a mistake about the {the}.",
+            "Forget the {the}.",
+            "Ignore the {the}.",
+            "The {the} was a mistake.",
+            "The {the} isn't there, my mistake.",
+        )
+
+    def test_a_denial_beside_a_known_fact(self):
+        for code, (first, mark, the, a, _, item) in MARKED.items():
+            color, route = first.split()[3], first.rsplit(" ", 2)[1:]
+            for line in [
+                f"I was on {' '.join(route)[:-1]}, and the {the} fell off.",
+                f"My {item} is {color}, there is no {the}.",
+                f"I lost my {color} {item} without {a}.",
+            ]:
+                with self.subTest(line, code=code):
+                    call = self.talk(first, mark)
+                    known = call.label, call.route
+                    call.turn(line)
+                    self.assertEqual((call.label, call.route), known)
+                    self.assertIsNone(call.lead)
+                    self.assertGreater(len(call.clues), 1)
+
+    def test_a_remark_that_confirms_the_mark(self):
+        self.keeps(
+            "No, the {the} is right there.",
+            "no the {the} is right there",
+            "no wait the {the} is right there",
+            "no actually it has {a}",
+            "no please don't lose the {the}",
+            "no I'm sure about the {the}",
+            "Don't forget the {the}.",
+            "I'm not wrong about the {the}.",
+            "There is no doubt about the {the}.",
+            "I wouldn't recognize it without the {the}.",
+            "I wouldn't forget the {the}.",
+            "It's not an expensive {the}.",
+            "There's no name on it, just the {the}.",
+            "it has no name just {a}",
+            "it doesn't have a tag only the {the}",
+            "no marks other than the {the}",
+            "it has no lock it has {a}",
+        )
+
+    def test_a_remark_about_a_detail_of_the_mark(self):
+        self.keeps(
             "There's also a scratch.",
             "It has no name on it.",
-            "It has no other keychain.",
-            "The dinosaur has no tail.",
-            "The dinosaur's tail fell off.",
-            "I don't remember where the dinosaur came from.",
-            "It's not a big dinosaur.",
-            "I don't have a photo of the dinosaur.",
-            "Please don't lose the dinosaur.",
-            "No the dinosaur is on the zipper.",
-            "There is no doubt about the dinosaur.",
+            "There is no writing on the {the}.",
+            "There's no tag next to the {the}.",
+            "The tag next to the {the} fell off.",
+            "The paint on the {the} came off.",
+            "Some of the {the} came off.",
+            "It's not a big {the}.",
+            "It's not a very good {the}.",
+            "I don't have a photo of the {the}.",
+            "I don't remember where the {the} came from.",
+        )
+
+    def test_worry_about_the_mark(self):
+        self.keeps(
+            "I hope nobody took the {the} off.",
+            "I'm worried the {the} fell off.",
+            "If the {the} fell off, please tell me.",
+            "Please make sure nobody took the {the} off.",
+            "Please don't lose the {the}.",
+            "The {the} never came off.",
+            "The {the} hasn't fallen off.",
+            "The {the} doesn't come off.",
+            "I never took the {the} off.",
+            "The {the} almost fell off.",
+            "The {the} came off but I put it back on.",
+        )
+
+    def test_the_lost_item_is_not_its_mark(self):
+        self.keeps(
+            "The one with the {the} is gone.",
+            "The {item} with the {the} is missing.",
+            "I lost it with the {the} on it.",
+        )
+        call = self.talk(BAG, DINO, "My backpack with the dinosaur is gone.")
+        self.assertEqual(call.lead, "B-024")
+        self.assertNotIn("gone", call.notes)
+        call = self.talk("My orange backpack with the green dinosaur is missing.", "Line 2.")
+        self.assertEqual((call.lead, call.notes), ("B-024", "the green dinosaur"))
+
+    def test_a_remark_that_may_mean_the_mark_reaches_staff(self):
+        for line in [
+            "Actually it fell off.",
+            "I took it off.",
+            "I took that off last week.",
+            "Actually it's not there anymore.",
+            "Actually that's not on it.",
         ]:
             with self.subTest(line):
-                call = self.talk(*self.FIRST, line)
-                self.assertEqual((call.stage, call.lead), ("confirm", "B-024"), call.last_reply)
+                call = self.talk(BAG, DINO, line)
+                self.assertEqual(call.stage, "confirm")
+                self.assertIn(line.strip("."), call.notes)
 
     def test_a_mark_may_come_back(self):
-        call = self.talk(*self.FIRST, "It has no dinosaur.", "Oh wait, it has a green dinosaur.")
+        self.assertEqual(self.talk(BAG, DINO, "no just the dinosaur").lead, "B-024")
+        call = self.talk(BAG, DINO, "It has no dinosaur.", "Oh wait, it has a green dinosaur.")
         self.assertEqual(call.lead, "B-024")
 
     def test_a_corrected_report_loses_the_lead(self):
-        call = self.talk(*self.FIRST, "Yes.", "Actually, there is no dinosaur on it.", "New report")
-        call.turn("Yes.")
-        self.assertEqual(call.filed, 2)
-        self.assertIsNone(call.lead)
+        for line in [
+            "Actually, there is no dinosaur on it.",
+            "I made a mistake, there is no dinosaur.",
+            "I was wrong about the dinosaur, actually.",
+        ]:
+            with self.subTest(line):
+                call = self.talk(BAG, DINO, "Yes.", line, "New report", "Yes.")
+                self.assertEqual(call.filed, 2, call.replies)
+                self.assertIsNone(call.lead)
+                self.assertIn("dinosaur", call.clues[-1])
+                self.assertEqual(len(call.clues), 2)
+        for line in ["The dinosaur fell off.", "I was wrong about the dinosaur."]:
+            with self.subTest(line):
+                call = self.talk(BAG, DINO, "Yes.", "I need to correct my report.", "Yes.")
+                call.turn(line)
+                call.turn("Yes, please.")
+                self.assertEqual((call.filed, call.lead), (2, None))
+                self.assertIn(line.strip("."), call.notes)
+
+    def test_my_mistake_is_no_lost_thing(self):
+        for line in ["Sorry, my mistake.", "My bad.", "My mistake, there is no dinosaur."]:
+            with self.subTest(line):
+                call = self.talk(BAG, DINO, line)
+                self.assertEqual((call.label, call.route), ("orange backpack", "Line 2"))
+                self.assertIn("dinosaur", call.notes)
+
+    def test_a_telephone_number_is_no_reference(self):
+        for text in ["my telephone number is 9123 4567", "check my landline 91234567"]:
+            self.assertEqual(say.reference_in(text, asked=True), "")
+        text = "i reported it by telephone my reference is 25623406"
+        self.assertEqual(say.reference_in(text), "25623406")

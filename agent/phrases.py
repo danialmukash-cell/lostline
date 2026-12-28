@@ -924,7 +924,7 @@ _ABOUT_REFERENCE = re.compile(
     r"\b(?:report|reference|ticket|code|digits?|number|status|updates?|news|case|claim|check|look up|happened)\b"
 )
 _OTHER_NUMBER = re.compile(
-    r"\b(?:phone|call|text|card|account|passport|license|licence|id|zip|mobile|cell)\b"
+    r"\b(?:phone|call|text|card|account|passport|license|licence|id|zip|mobile|cell|landline|(?:tele|cell)phone number)\b"
 )
 
 

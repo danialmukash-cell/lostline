@@ -145,10 +145,11 @@ NEGATION = re.compile(
 # "There was a guitar pin, but that was on my other bag." The thing that was lost may be gone,
 # so "my bag is gone, it has a guitar pin" is no denial.
 _OFF = "off|away|out"
+_THINGS = r"(?:bag|one|pack|backpack|rucksack|case|phone|keys|suitcase|wallet|(?:water )?bottle|umbrella|headphones)"
 GONE = re.compile(
     rf"\b(?:used to|(?:fell|fallen|came|come|broke|broken|wore|worn|peeled|rubbed|snapped|torn|tore|washed|faded) (?:{_OFF})|"
     rf"(?:took|taken|cut|ripped|peeled|tore|pulled) (?:\w+ ){{0,4}}off|(?:removed|threw away|lost) (?:it|that|them|the)|"
-    r"(?:my|the|an) other (?:bag|one|pack|case|phone|keys|suitcase|wallet|bottle|umbrella)|another (?:bag|one))\b|"
+    rf"(?:(?:my|the|an) other|another|a different) {_THINGS}|my old one)\b|"
     r"(?<!bag )(?<!backpack )(?<!phone )(?<!wallet )(?<!umbrella )(?<!suitcase )(?<!keys )(?<!headphones )(?<!bottle )"
     r"\b(?:is|are|was|were|went|has|been) (?:(?:now|all|been|just) )?(?:gone|missing|removed|lost)\b"
 )
@@ -160,25 +161,55 @@ ELSEWHERE = re.compile(
 REFERS_BACK = re.compile(
     r"(?:and |then )?(?:its?|theyre|that|this|they|those|one|i \w+ (?:it|them|that))\b"
 )
-# "There is no dinosaur", "it's not a dinosaur": what follows is not there.
-_LEAVES_IT = (
-    r"(?! (?:need|doubt|question|idea|problem|one|way|matter|other|more|better|photo|picture|proof|the|it|its|that|this|"
-    r"i|my|they|there|theres|a|an)\b)"
-)
+# "There is no dinosaur", "it's not a dinosaur": the thing that follows is not there.
+_A = r"(?: (?:an?|any|the|that|my)\b)?"
+_LOOKS = rf"(?:{COLOR}|big|small|large|little|tiny|new|old|very|real|good|great|nice|bad|cheap|expensive|special)"
 NOT_THERE = re.compile(
-    rf"\b(?:(?:no|without){_LEAVES_IT}|"
-    r"(?:(?<!\bi )(?:doesnt|didnt|does not|did not|dont|do not|hasnt|havent|never) (?:\w+ )?|no longer )(?:have|has|had|got)|"
-    rf"(?:isnt|wasnt|arent|werent|not) (?:really |actually )?(?:an?|any|the)(?! (?:{COLOR}|big|small|large|little|tiny|new|old)\b)|"
-    r"(?:dont|do not|didnt) (?:think|believe) (?:there|theres|it|its|that|they)|"
-    r"(?:forget|ignore|(?:wrong|mistaken|confused) about|(?:mistake|mixed up) (?:about|with)) (?:the|that|a))\b"
+    rf"\b(?:(?<!\bi )(?<!\bwe )(?<!\byou )(?:doesnt|didnt|does not|did not|dont|do not|hasnt|havent|has not|have not|"
+    rf"never|no longer)(?: (?!(?:i|it|we|you|they) )\w+)? (?:have|has|had|got)\b{_A}|"
+    rf"no(?! longer\b)|without(?! (?:the|my)\b){_A}|"
+    rf"there (?:isnt|wasnt|arent|werent|is not|was not|are not|was never|never was)\b{_A}|"
+    rf"(?:isnt|wasnt|arent|werent|not) (?:really |actually )?(?:shaped )?(?:like )?(?:an?|any|the)(?! {_LOOKS}\b)|"
+    r"(?:dont|do not|didnt) (?:think|believe) (?:that )?(?:theres|there (?:is|was|are|were)|"
+    rf"(?:it|they|this|that|(?:the|my) \w+) (?:even |ever |still |actually |really )?(?:has|had|have))\b{_A}|"
+    r"(?:(?<!\bi )(?<!dont )(?<!not )(?<!never )(?<!wont )(?<!cant )(?<!didnt )(?<!wouldnt )(?:forget|ignore)|"
+    r"(?<!not )(?<!never )(?:wrong|mistaken|confused) about|(?:mistake|mixed up) (?:about|with)) (?:the|that|an?))\b"
 )
-# "The dinosaur was a mistake": what stands before is not there.
+# "No name just a dinosaur", "no writing on the dinosaur", "no wait the dinosaur is there": only
+# the words up to here belong to the no. Speech recognition may leave out the comma.
+THING_ENDS = re.compile(
+    r"\b(?:the|(?<!\bof )(?<!\bwith )an?|its?|i|im|ive|id|ill|my|she|he|we|you|they|theyre|your|his|her|their|this|that|thats|"
+    r"there|theres|these|those|is|are|was|were|has|have|had|on|in|at|to|for|from|next|near|beside|besides|about|around|"
+    r"under|above|behind|because|since|so|and|if|when|who|which|just|only|other|another|more|better|than|one|dont)\b"
+)
+# "The dinosaur isn't there", "the dinosaur was a mistake": the thing that stands before is not there.
 WAS_NOT = re.compile(
-    r"\b(?:(?:isnt|wasnt|arent|werent|not) (?:there|mine|on (?:it|this|that|my)|from this)|(?:was|is) (?:a mistake|wrong))\b"
+    r"\b(?:(?:isnt|wasnt|arent|werent|not|never|no longer) (?:\w+ )?(?:there|attached|"
+    rf"on (?:it|this|that|them|these|those|there|here|(?:the|my) {_THINGS}))|(?:was|is) (?:a mistake|wrong))\b"
+)
+NOT_MINE = re.compile(rf"\bon my \w+s {_THINGS}\b")  # "It's on my wife's backpack"
+# "The tag next to the dinosaur", "the edge of the ribbon", "the backpack with the dinosaur".
+BESIDE = re.compile(
+    r"\b(?:next to|near|beside|behind|above|below|under|around|on|of|(?<!took )(?<!taken )(?<!cut )off) "
+    rf"(?:the|my|its?|that|this|them)\b.*|\b(?:{_THINGS}|it) (?:with|(?:that|which) (?:has|had))\b.*"
 )
 # "The dinosaur's tail fell off" leaves the dinosaur.
 PIECE_OF = re.compile(
-    r"\b(?:legs?|arms?|tail|eyes?|ears?|foot|feet|nose|wings?|part|piece|bit|half|corner)\b"
+    r"\b(?:legs?|arms?|tail|eyes?|ears?|foot|feet|nose|wings?|part|piece|bit|half|corner|name|colou?r|paint)\b"
+)
+# "It never came off", "it almost fell off", "nobody took it off", "I used to love it".
+STAYS = re.compile(
+    r"\b(?:never|not|hasnt|havent|hadnt|didnt|doesnt|dont|wont|cant|almost|nearly|to|might|may|could|nobody|no one)"
+    r"(?: \w+)? (?:come|came|fall|fell|fallen|take|took|taken|break|broke|broken|lose|lost|removed?|gone|missing)\b|"
+    r"\bused to (?!(?:be|have)\b)|\bworn out\b"
+)
+# A fear, a condition or a thing that was repaired takes nothing back. "I'm afraid" is mere politeness.
+FEARED = re.compile(
+    r"\b(?:hope|hoping|hopefully|worried|worry|scared|if|unless|make sure|in case|careful|wish)\b|"
+    rf"^(?:(?:and|but|so) )?(?:my|the) other {_THINGS} (?:has|had|doesnt|never)\b"
+)
+PUT_BACK = re.compile(
+    r"\b(?:put|glued|sewed|sewn|stuck|clipped|tied|taped|pinned) (?:it|them|that|the \w+) back\b"
 )
 NEXT_CLAUSE = re.compile(r"\band (?=(?:it|its|theres|there|has|the|an?|on)\b)")
 
@@ -213,14 +244,18 @@ def claims(clue):
 def denied(clue):
     """The words of a clue for what the item does not have, or has no longer."""
     text = clue.lower().replace("’", "'").replace("'", "")
+    if PUT_BACK.search(text):
+        return
     for piece in re.split(r"[,.;:!?]+|\b(?:but|except|although|though|however)\b", text):
         for part in NEXT_CLAUSE.split(norm(piece)):
-            if m := NOT_THERE.search(part):
-                yield part[m.end() :]
-            elif m := WAS_NOT.search(part):
-                yield part[: m.start()]
-            elif GONE.search(part) and not PIECE_OF.search(part):
-                yield part
+            if FEARED.search(part):
+                continue
+            things = [THING_ENDS.split(part[m.end() :])[0] for m in NOT_THERE.finditer(part)]
+            if m := WAS_NOT.search(part):
+                things.append(BESIDE.sub("", part[: m.start()]))
+            elif (GONE.search(part) or NOT_MINE.search(part)) and not STAYS.search(part):
+                things.append(BESIDE.sub("", part))
+            yield from (thing for thing in things if not PIECE_OF.search(thing))
 
 
 # Things that people hang, pin and print on what they carry. A word of a clue that is closer to

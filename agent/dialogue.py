@@ -62,6 +62,13 @@ DESCRIBES = re.compile(
 REQUEST_TO_ADD = re.compile(
     r"^(?:(?:please|yes|and|oh|ok|okay) )*(?:can|could|would) you (?:please )?(?:also )?(?:add|note|write|mention|say)(?: down)?\b"
 )
+# "It fell off", "I took that off", "it's not there anymore". Not "it fell off the seat".
+IT_IS_OFF = re.compile(
+    r"\b(?:it|that|they|those) (?:has |have |just )?(?:fell|fallen|came|broke) off\b(?! (?:the|my|a)\b)|"
+    r"\b(?:took|pulled|cut) (?:it|that|them|those) off\b(?! (?:the|my|a)\b)|"
+    r"\b(?:its|thats|theyre|it|that|they) (?:(?:is|was|are|were) )?(?:not|isnt|wasnt|arent|werent|no longer) "
+    r"(?:there|on (?:it|them|there))\b"
+)
 CHANGE = re.compile(r"\b(?:change|edit|update|add|fix|correct|forgot to)\b")
 # "It also has a red tag" adds to a filed report. "Okay, I have a pen" does not.
 ADDS = re.compile(
@@ -106,6 +113,10 @@ AND_THINGS = re.compile(
 ALSO_LOST = re.compile(
     rf"\b(?:also|and) (?:lost|left|forgot|dropped) (?:my|our|a|an|the|some|two|(?:{COLOR} )?{NOUN_WORDS})\b|"
     r"\b(?:lost|left|forgot|dropped) (?:my|a|an|the) .*\b(?:too|as well)$"
+)
+# "My backpack with the dinosaur is gone": the backpack is.
+ITEM_IS_GONE = re.compile(
+    r"(?<! that)(?<! which) (?:is|are|was|were|has been|went) (?:gone|missing|lost|stolen)$"
 )
 CONNECTED = re.compile(r"(?:(?:and|but|also|so|oh|plus|well)\b ?)*")
 _NOT = (
@@ -173,7 +184,7 @@ NOT_AN_ITEM = re.compile(
     r"you|we|me|he|she|they|something|it|things|stuff|item|thing|everything|anything|nothing|one|that|them|this|here|"
     r"there|mind|wrong|number|again|later|today|tomorrow|line|bus|report|reference|know|think|try|hear|out|thats|its|"
     r"im|ill|id|ive|names?(?! (?:tag|badge|plate)\b)|problem|question|address|email|all|set|done|finished|skip|pass|unknown|none|nope|nah|dunno|cancel|stop|mine|favorite|own|also|old|"
-    rf"(?:{say.PERSON})s?)\b"
+    rf"(?:{say.PERSON})s?)\b|\b(?:mistakes?|bad|fault|error|apolog(?:y|ies)|goodness|god|gosh)$"
 )
 
 
@@ -751,6 +762,7 @@ class Call:
         self.item, self.color, self.route = facts
         self.words, self.clues = list(words), list(clues)
         self.corrects, self.stage = code, "confirm"
+        self.search()
 
     def corrected_report(self):
         """A second report with the facts of the filed one and the correction."""
@@ -1118,6 +1130,12 @@ class Call:
             self.route = ""
         changed = old != (self.item, self.color, self.route)
         clue = clue or (aside if facts else "")
+        if facts and self.lead and old[0] == self.item:
+            # "My backpack is orange, no dinosaur"
+            if self.finder.takes_back(raw, self.lead) and not self.finder.takes_back(
+                clue, self.lead
+            ):
+                clue = raw
         if bag and not facts:
             clue = raw if say.looks(text) or DESCRIBES.search(text) else ""
         elif known and not facts:
@@ -1355,6 +1373,8 @@ class Call:
         cut = CLUE.search(part, end)
         if not cut or not part[cut.end() :].strip():
             return ""
+        if lost := ITEM_IS_GONE.search(part, cut.end()):
+            part = part[: lost.start()]
         return self.quote(raw, offset, part, cut.end())
 
     @staticmethod
@@ -1529,6 +1549,8 @@ class Call:
         if self.stage == "confirm":
             if self.lead and not wondering and self.finder.takes_back(raw, self.lead):
                 return None
+            if self.clues and not wondering and IT_IS_OFF.search(text):
+                return None  # the mark or the item itself: staff will see
             if say.is_wrong(text):
                 return f"I have your {self.label} {self.place}. What should I change? You can also say cancel."
             asked_to_add = REQUEST_TO_ADD.match(text)
@@ -1594,10 +1616,11 @@ class Call:
         result = self.finder.find(self.item, self.color, self.route)
         self.lead = None
         for clue in self.clues:
+            was = self.lead
             match = self.finder.find(self.item, self.color, self.route, clue)
             if match.candidate or match.conflict:
                 self.lead = match.candidate
-            elif self.lead and self.finder.takes_back(clue, self.lead):
+            if was and self.lead == was and self.finder.takes_back(clue, was):
                 self.lead = None  # "Actually, there is no dinosaur"
         return result.possible
 

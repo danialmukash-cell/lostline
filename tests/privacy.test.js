@@ -97,3 +97,13 @@ test("a reference does not carry private words past the filter", () => {
       assert.ok(isPrivate(text), text);
     }
 });
+
+test("a telephone number is not a reference", () => {
+  for (const text of [
+    "My telephone number is 9123 4567",
+    "check my cellphone number 91234567",
+    "my landline is 9123 4567",
+  ])
+    for (const asked of [false, true]) assert.ok(!isReference(text, asked), text);
+  assert.ok(isReference("I reported it by telephone, my reference is 25623406"));
+});
