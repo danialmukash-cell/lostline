@@ -13,13 +13,15 @@ flowchart TD
     H -->|Item, route and clue| I[Local MiniLM · ONNX Runtime]
     J[Fictional inventory] --> I
     I -->|Possible lead or abstain| H
-    H -->|Explicit yes| K[(SQLite queue)]
+    H -->|Explicit yes| K[(Report queue)]
     L[Staff CLI] -->|Review and update| K
     J -->|Stored mark for the suggested item| M[Authenticated review page]
     K -->|Caller clue and lead ID| M
     M -->|Save review decision| K
     K -->|Status only| H
 ```
+
+The hosted service and staff panel share a PostgreSQL database on the Hostless private network. Replacing the application container preserves confirmed reports. Local runs use SQLite by default. Both stores use the same report fields and session uniqueness checks.
 
 ## What happens when two bags look alike
 
