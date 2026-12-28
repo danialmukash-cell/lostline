@@ -17,7 +17,9 @@ parser.add_argument(
     help="Change a report to pending, desk or closed",
 )
 args = parser.parse_args()
-queue = Reports(os.environ.get("LOSTLINE_DB", root / "data" / "reports.sqlite3"))
+queue = Reports(
+    os.getenv("DATABASE_URL") or os.environ.get("LOSTLINE_DB", root / "data" / "reports.sqlite3")
+)
 if args.update:
     code, state = args.update
     if state not in REPORT_STATES:

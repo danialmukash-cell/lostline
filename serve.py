@@ -28,22 +28,26 @@ def command(env):
 
 def give_up_root(folder):
     """A host may attach the disk as root's. Hand it over, then go on as an ordinary user."""
-    if os.geteuid() == 0:
+    if os.geteuid() == 0 and folder is not None:
         folder.mkdir(parents=True, exist_ok=True)
         try:
             for path in (folder, *folder.glob("*.sqlite3*")):
                 os.chown(path, USER, USER, follow_symlinks=False)
         except OSError as error:
             print(f"Could not hand over {folder}: {error}", flush=True)
+    if os.geteuid() == 0:
         os.setgroups([])
         os.setgid(USER)
         os.setuid(USER)
-    if not os.access(folder, os.W_OK | os.X_OK):
+    if folder is not None and not os.access(folder, os.W_OK | os.X_OK):
         sys.exit(f"The server cannot write to {folder}, so no report could be saved.")
 
 
 if __name__ == "__main__":
-    give_up_root(Path(os.environ["LOSTLINE_DB"]).parent)
+    dsn = os.getenv("DATABASE_URL")
+    if dsn and not dsn.startswith(("postgres://", "postgresql://")):
+        sys.exit("DATABASE_URL must be a PostgreSQL URL")
+    give_up_root(None if dsn else Path(os.environ["LOSTLINE_DB"]).parent)
     os.environ["PUBLIC_BASE_URL"] = public_address(os.environ)
     print(f"Lostline | {os.environ['PUBLIC_BASE_URL'] or 'no public address'}", flush=True)
     start = command(os.environ)

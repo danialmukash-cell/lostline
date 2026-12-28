@@ -45,6 +45,12 @@ The CLI is also available. From the same environment and database as the server,
 
 `LOSTLINE_DB` overrides the default `data/reports.sqlite3`. The server stores a reference, item, route, optional clue, possible lead ID, timestamp, channel, session key and review state. It does not save audio, the full conversation or the caller’s phone number. The agent asks callers to leave out names, addresses and phone numbers, and it drops a name when the sentence introduces one. A bare name, or one read from a label (“it says Anna Smith”), can still enter the clue. Use fictional information. The browser remembers up to 20 reports locally. Clearing history does not delete server records.
 
+## Hostless deployment
+
+Use the repository Dockerfile with [hostless.yaml](hostless.yaml). The single web replica uses up to 0.1 vCPU and 256 MiB RAM. Create a PostgreSQL database with 0.2 vCPU, 256 MiB RAM and 512 MiB storage in the same project. Link its connection string as the runtime secret `DATABASE_URL`. Set a separate `LOSTLINE_DESK_PASSWORD` for staff. The hosted app needs no local data disk when connected to PostgreSQL. Local runs without a database URL keep using SQLite.
+
+Check `/health`, file a fictional report and verify its reference again after a restart. Set `PUBLIC_BASE_URL` to the actual HTTPS origin and add `TWILIO_AUTH_TOKEN` only when enabling phone calls. Keep all credentials outside the repository. To exercise the optional PostgreSQL integration test locally, set `TEST_PG_URL` to a disposable PostgreSQL database before running the test suite.
+
 ## Connect a real Twilio number
 
 The included phone adapter is ready for live testing. Credentials, a phone number and a hosting account are yours to add. No outgoing call endpoint is present.

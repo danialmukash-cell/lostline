@@ -5,7 +5,6 @@ import hashlib
 import mimetypes
 import os
 import re
-import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
@@ -14,7 +13,7 @@ from xml.etree import ElementTree as XML
 from agent.dialogue import PHONE_HELLO, Call
 from agent.operator import operator_routes
 from agent.phone import Timing, hang_up, serve_phone
-from agent.reports import Reports
+from agent.reports import STORE_ERRORS, Reports
 from agent.search import TYPES, Finder
 from fastapi import (
     FastAPI,
@@ -48,7 +47,7 @@ def build(db=None, public=None, token=None, desk_password=None, timing=Timing())
     @asynccontextmanager
     async def lifespan(app):
         app.state.finder = Finder()
-        app.state.reports = Reports(db or os.getenv("LOSTLINE_DB", DB))
+        app.state.reports = Reports(db or os.getenv("DATABASE_URL") or os.getenv("LOSTLINE_DB", DB))
         yield
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
@@ -95,14 +94,14 @@ def build(db=None, public=None, token=None, desk_password=None, timing=Timing())
                 elif isinstance(msg.get("status"), str) and re.fullmatch(r"\d{8}", msg["status"]):
                     try:
                         answer = await asyncio.to_thread(call.lookup, msg["status"])
-                    except sqlite3.Error:
+                    except STORE_ERRORS:
                         answer = "The desk is temporarily unavailable. Please try again."
                     await ws.send_json({"lookup": msg["status"], "message": answer})
                     continue
                 elif isinstance(msg.get("text"), str) and 0 < len(msg["text"]) <= 400:
                     try:
                         answer = await asyncio.to_thread(call.turn, msg["text"])
-                    except sqlite3.Error:
+                    except STORE_ERRORS:
                         answer = "I couldn’t save the report. Please try confirming again."
                     await ws.send_json({**call.view(), "message": answer})
                     continue

@@ -2,11 +2,12 @@
 
 import asyncio
 import logging
-import sqlite3
 from contextlib import suppress
 from dataclasses import dataclass
 
 from starlette.websockets import WebSocketDisconnect
+
+from agent.reports import STORE_ERRORS
 
 log = logging.getLogger("lostline")
 MAX_FRAMES = 10_000  # a sentence arrives in many unfinished pieces
@@ -154,7 +155,7 @@ class PhoneCall:
         self.filed = self.call.filed
         try:
             return await asyncio.to_thread(action, *value)
-        except sqlite3.Error:
+        except STORE_ERRORS:
             log.exception("The report database failed")
             return "The desk is temporarily unavailable. Please try again."
         except Exception:
