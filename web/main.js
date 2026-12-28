@@ -21,6 +21,8 @@ const samples = [
 const historyKey = "lostline-tickets-v1";
 const synth = window.speechSynthesis;
 const Recognizer = window.SpeechRecognition || window.webkitSpeechRecognition;
+const address =
+  (location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/demo";
 let ws,
   phase = "loading",
   waiting = false,
@@ -33,11 +35,15 @@ let inCall = false,
   lastReply = "",
   timeout;
 let historyList = [];
-try {
-  historyList = JSON.parse(localStorage.getItem(historyKey) || "[]").filter(
-    (v) => v && /^\d{8}$/.test(v.code),
-  );
-} catch {}
+function readHistory() {
+  // Another tab may have saved a report since this one was opened.
+  try {
+    historyList = JSON.parse(localStorage.getItem(historyKey) || "[]").filter(
+      (v) => v && /^\d{8}$/.test(v.code),
+    );
+  } catch {}
+}
+readHistory();
 function count() {
   $("count").hidden = !historyList.length;
   $("count").textContent = historyList.length;
@@ -191,10 +197,11 @@ function choices(s) {
       button("Cancel", () => submit("Cancel.")),
     );
     list.append(buttons);
-  } else if (finished()) {
+  } else if (phase === "done" || phase === "cancelled") {
     if (s.code) {
       const ticket = { item: s.item, route: s.route, code: s.code };
       list.append(receipt(ticket));
+      readHistory();
       if (!historyList.some((r) => r.code === s.code)) {
         historyList = [ticket, ...historyList].slice(0, 20);
         try {
@@ -205,15 +212,38 @@ function choices(s) {
         count();
       }
     }
-    buttons.append(button("New report", reset, "primary", "refresh"));
+    if (s.next)
+      buttons.append(
+        button(
+          `Report your ${s.next}`,
+          () => (ready() ? submit(`My ${s.next}`) : reset()),
+          "primary",
+        ),
+      );
+    if (s.correction && ready() && !s.ended)
+      buttons.append(
+        button("File a corrected one", () => submit("New report"), "primary"),
+      );
+    buttons.append(
+      button(
+        "New report",
+        reset,
+        s.next || s.correction ? "" : "primary",
+        "refresh",
+      ),
+    );
     if (s.code)
       buttons.append(button("Check status", () => showHistory(s.code)));
     list.append(buttons);
   }
   scrollEnd();
 }
+function filed() {
+  return phase === "done";
+}
 function finished() {
-  return phase === "cancelled" || phase === "done";
+  // A filed report ends the conversation only after goodbye or a lost connection.
+  return filed() && (state.ended || ws?.readyState !== WebSocket.OPEN);
 }
 function ready() {
   return ws?.readyState === WebSocket.OPEN && !waiting && phase !== "loading";
@@ -222,28 +252,21 @@ function enable() {
   $("send").disabled = !ready() || finished() || !$("message").value.trim();
   $("message").disabled = finished();
   $("restart").disabled = waiting;
-  $("call").disabled = !ready() && !inCall;
+  $("call").disabled = !ready() && !inCall && !filed();
   $("call").querySelector("span").textContent = inCall
     ? "End voice call"
-    : finished()
+    : filed()
       ? "New voice call"
       : "Start voice call";
 }
 function connect(autoVoice = false) {
-  const sock = new WebSocket(
-    (location.protocol === "https:" ? "wss://" : "ws://") +
-      location.host +
-      "/demo",
-  );
+  const sock = new WebSocket(address);
   ws = sock;
   enable();
   sock.onmessage = (event) => {
     if (ws !== sock) return;
     const s = JSON.parse(event.data);
-    if (s.lookup) {
-      if ($("lookupResult")) $("lookupResult").textContent = s.message;
-      return;
-    }
+    if (s.lookup) return;
     clearTimeout(timeout);
     waiting = false;
     state = s;
@@ -255,7 +278,7 @@ function connect(autoVoice = false) {
     if (autoVoice) {
       autoVoice = false;
       startVoice();
-    } else if (audio || inCall) speak(s.message);
+    } else if (audio || inCall) speak(s.message, s.ended);
   };
   sock.onclose = () => {
     if (ws !== sock) return;
@@ -263,7 +286,11 @@ function connect(autoVoice = false) {
     waiting = false;
     endVoice();
     enable();
-    if (!finished()) {
+    if (finished()) {
+      if (state.ended) return;
+      choices(state);
+      notice("Connection closed. Your report stays filed.");
+    } else {
       notice("Connection closed. Start over to reconnect.");
       $("choices").replaceChildren(
         button("Reconnect", reset, "secondary", "refresh"),
@@ -291,15 +318,14 @@ function submit(value) {
     notice("Please use a shorter description.");
     return;
   }
-  const isReference = ["item", "lookup"].includes(phase) &&
-    /^(?:(?:my )?(?:reference|report)(?: number)?(?: is)?\s+)?(?:\d[ .,-]*){1,8}$/i.test(value.trim());
-  if (
-    !isReference && /@|\d(?:[ .-]*\d){5,}|\b(passcode|password|pin code|credit card|social security)\b/i.test(
-      value,
-    )
-  ) {
-    notice("Please leave out private details. Use My reports for references.");
-    if (inCall) listen();
+  const reference =
+    ["item", "lookup", "done"].includes(phase) &&
+    privacy.isReference(value, phase === "lookup");
+  if (!reference && privacy.isPrivate(value)) {
+    const refusal =
+      "Please leave out private details. Use My reports for references.";
+    notice(refusal);
+    if (inCall) speak(refusal);
     return;
   }
   stopListening();
@@ -308,7 +334,7 @@ function submit(value) {
   waiting = true;
   $("choices").replaceChildren();
   $("message").value = "";
-  message(isReference ? "Reference digits" : value, true);
+  message(reference ? "Reference digits" : value, true);
   scrollEnd();
   enable();
   if (inCall) $("voiceState").textContent = "Searching…";
@@ -324,13 +350,12 @@ $("composer").onsubmit = (e) => {
 $("message").oninput = enable;
 $("restart").onclick = reset;
 $("desk").onclick = () => {
-  if (finished()) reset();
+  if (filed()) reset();
   else $("message").focus();
 };
 function soundButton() {
   $("sound").setAttribute("aria-pressed", String(audio));
   $("sound").title = audio ? "Mute replies" : "Read replies aloud";
-  $("sound").setAttribute("aria-label", $("sound").title);
   $("sound").replaceChildren(icon(audio ? "volume" : "quiet"));
 }
 $("sound").onclick = () => {
@@ -339,6 +364,7 @@ $("sound").onclick = () => {
     return;
   }
   audio = !audio;
+  if (inCall && !audio) previousAudio = false;
   soundButton();
   if (audio && lastReply) speak(lastReply);
   else {
@@ -356,11 +382,11 @@ function stopListening() {
   station.classList.remove("listening");
   if (current) current.abort();
 }
-function speak(text) {
+function speak(text, last = false) {
   silence();
   stopListening();
   if (!synth || !audio) {
-    if (inCall) listen();
+    if (inCall) last ? endVoice() : listen();
     return;
   }
   if (inCall) $("voiceState").textContent = "Speaking…";
@@ -380,7 +406,7 @@ function speak(text) {
   say.rate = 1.02;
   const resume = () => {
     if (token !== speechToken) return;
-    if (inCall) finished() ? endVoice() : listen();
+    if (inCall) finished() || last ? endVoice() : listen();
   };
   say.onend = resume;
   say.onerror = () => {
@@ -390,6 +416,14 @@ function speak(text) {
     }
   };
   synth.speak(say);
+}
+function heardNothing() {
+  // One pause must not end the call, but a muted microphone must not loop.
+  silences += 1;
+  if (silences > 2) {
+    endVoice();
+    notice("I didn’t hear anything. Press Start voice call to try again, or type.");
+  } else speak("I didn’t hear anything. Go ahead when you’re ready.");
 }
 function listen() {
   if (!inCall || waiting) return;
@@ -414,18 +448,22 @@ function listen() {
   rec.onresult = (e) => {
     if (listener !== rec) return;
     const r = e.results[e.resultIndex];
-    if (r.isFinal) submit(r[0].transcript.trim());
-    else $("voiceState").textContent = "Hearing you…";
+    if (r.isFinal) {
+      silences = 0;
+      submit(r[0].transcript.trim());
+    } else $("voiceState").textContent = "Hearing you…";
   };
   rec.onerror = (e) => {
     if (listener !== rec) return;
+    if (e.error === "no-speech") {
+      heardNothing();
+      return;
+    }
     endVoice();
     notice(
       {
         "not-allowed":
           "Allow the microphone in your browser, or switch to typing.",
-        "no-speech":
-          "I didn’t hear anything. Try the mic again or type your reply.",
         network:
           "Browser speech recognition is offline. Text and examples still work.",
       }[e.error] ||
@@ -433,10 +471,7 @@ function listen() {
     );
   };
   rec.onend = () => {
-    if (listener === rec) {
-      endVoice();
-      notice("Microphone paused. Start again to continue.");
-    }
+    if (listener === rec) heardNothing();
   };
   try {
     rec.start();
@@ -445,7 +480,8 @@ function listen() {
     notice("Could not start the microphone. Try typing.");
   }
 }
-let previousAudio = false;
+let previousAudio = false,
+  silences = 0;
 function startVoice() {
   if (!Recognizer || !window.isSecureContext) {
     notice(
@@ -455,6 +491,7 @@ function startVoice() {
   }
   notice();
   inCall = true;
+  silences = 0;
   previousAudio = audio;
   audio = !!synth;
   soundButton();
@@ -477,7 +514,7 @@ function endVoice() {
   $("subline").textContent = "Browser call  ·  English (US)";
 }
 $("call").onclick = () =>
-  inCall ? endVoice() : finished() ? reset(true) : startVoice();
+  inCall ? endVoice() : filed() ? reset(true) : startVoice();
 $("barge").onclick = listen;
 function dialog(title) {
   endVoice();
@@ -522,32 +559,57 @@ $("help").onclick = () => {
     $("body").append(node("h3", title), node("p", body)),
   );
 };
+function checkStatus(digits, done) {
+  // A closed conversation keeps its receipt on screen, so the check gets a socket of its own.
+  const own = !ready(),
+    sock = own ? new WebSocket(address) : ws;
+  const ask = () => sock.send(JSON.stringify({ status: digits }));
+  const finish = (text) => {
+    clearTimeout(timer);
+    sock.removeEventListener("message", answer);
+    sock.removeEventListener("close", lost);
+    if (own) sock.close();
+    done(text);
+  };
+  const answer = (event) => {
+    const s = JSON.parse(event.data);
+    if (s.lookup === digits) finish(s.message);
+  };
+  const lost = () => finish("The desk is offline. Please try again later.");
+  const timer = setTimeout(
+    () => finish("The desk did not answer. Please try again."),
+    8000,
+  );
+  sock.addEventListener("message", answer);
+  sock.addEventListener("close", lost);
+  if (own) sock.onopen = ask;
+  else ask();
+}
 function showHistory(code = "") {
   dialog("My reports");
+  readHistory();
+  count();
   const form = node("form"),
     inp = node("input"),
     out = node("p");
-  out.id = "lookupResult";
   out.setAttribute("role", "status");
   inp.id = "lookup";
   inp.placeholder = "8-digit reference";
   inp.setAttribute("aria-label", "Report reference");
   inp.inputMode = "numeric";
-  inp.maxLength = 9;
+  inp.maxLength = 20;
   inp.required = true;
   const lookup = (value) => {
     inp.value = value;
-    const digits = value.replace(/\s/g, "");
+    const digits = value.replace(/\D/g, "");
     if (!/^\d{8}$/.test(digits)) {
       out.textContent = "Enter the eight digits of your reference.";
       return;
     }
-    if (!ready()) {
-      out.textContent = "Reconnect at the call desk to check this report.";
-      return;
-    }
     out.textContent = "Checking…";
-    ws.send(JSON.stringify({ status: digits }));
+    checkStatus(digits, (text) => {
+      if (inp.value === value) out.textContent = text;
+    });
   };
   const check = node("button", "Check status", "primary");
   form.onsubmit = (e) => {

@@ -57,8 +57,11 @@ button:disabled {
 }
 button:focus-visible,
 input:focus-visible {
-  outline: 3px solid #f77d45;
+  outline: 3px solid var(--ink);
   outline-offset: 3px;
+}
+.station button:focus-visible {
+  outline-color: #ff9466;
 }
 svg {
   flex: none;
@@ -203,7 +206,7 @@ h1 {
   position: relative;
 }
 .poster {
-  background: url(assets/transit.png) 50% 52% / cover;
+  background: url(assets/transit.webp) 50% 52% / cover;
   flex: 1;
   position: relative;
   min-height: 0;
@@ -280,11 +283,11 @@ h1 {
 }
 #call {
   flex: 1;
-  background: #fa5520;
+  background: #d2430f;
   gap: 11px;
 }
 #call:hover {
-  background: #ed4710;
+  background: #b93a0c;
 }
 #call svg {
   stroke-width: 2.1;
@@ -400,7 +403,7 @@ h2 {
 }
 .turn time {
   font-size: 12px;
-  color: #7b8695;
+  color: #66727f;
   margin-left: 9px;
 }
 .mine {
@@ -498,7 +501,7 @@ h2 {
   font-size: 15px;
 }
 #message::placeholder {
-  color: #7a8695;
+  color: #66727f;
 }
 #send {
   width: 38px;
@@ -524,7 +527,7 @@ h2 {
 footer {
   display: flex;
   justify-content: space-between;
-  color: #687588;
+  color: #606c7d;
   font-size: 13px;
   gap: 12px;
   margin: 22px 0;
@@ -587,6 +590,7 @@ footer svg {
 }
 .receipt p {
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 .receipt .tool {
   width: 28px;
@@ -880,6 +884,16 @@ dialog::backdrop {
   }
   .conversation {
     height: 515px;
+  }
+}
+/* A small laptop: both ways of talking to Mira stay above the fold. */
+@media (min-width: 781px) and (max-height: 700px) {
+  .intro {
+    margin: 8px 0;
+  }
+  .workspace {
+    min-height: 0;
+    height: 506px;
   }
 }
 @media (prefers-reduced-motion: reduce) {
