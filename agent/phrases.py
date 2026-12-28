@@ -1161,6 +1161,11 @@ _NEGATED = re.compile(
 _WRITTEN = re.compile(
     r"\b(?:says?|saying|said on it|reads?|reading|written|printed|logo|label|sticker)(?: (?!on\b|in\b)\w+){0,2} ?$"
 )
+# "My husband says it was Line 1" is no label.
+_TOLD_BY = re.compile(
+    rf"\b(?:he|she|they|(?:my|our) (?:{_HOLDER})|(?:my|the) (?:ticket|app|driver|conductor|map)) says?"
+    r"(?: (?:that|it|it was|i was|its|we were))* ?$"
+)
 _TRANSFER = re.compile(
     r"\b(?:chang\w+|transferr?\w*|switch\w*|then|before|wait\w*|connect\w*|on my way|heading|caught|catch|to get)\b"
 )
@@ -1215,7 +1220,10 @@ def route_spans(text, answering=False):
     if not spans and (m := _THE_NUMBER.search(text)):
         spans.append((m.start("n"), m.end("n"), "#" + number(m["n"])))
     return sorted(
-        s for s in spans if not _NEGATED.search(text[: s[0]]) and not _WRITTEN.search(text[: s[0]])
+        s
+        for s in spans
+        if not _NEGATED.search(before := text[: s[0]])
+        and (_TOLD_BY.search(before) or not _WRITTEN.search(before))
     )
 
 

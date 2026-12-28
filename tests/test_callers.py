@@ -1790,11 +1790,19 @@ class TakenBack(Conversation):
             "There wasn't {colored}.",
             "There was never {a}.",
             "It has no tag and no {the}.",
+            "There is no longer {a} on it.",
+            "I don't think that {item} has {a}.",
+            "in case it matters the {the} fell off",
         )
 
     def test_a_mark_that_is_gone_or_elsewhere(self):
         self.drops(
             "The {the} fell off.",
+            "The {the} fell off and I never put it back on.",
+            "The {the} started to fall off so I took it off.",
+            "The {the}'s gone.",
+            "I threw the {the} away.",
+            "I had to take the {the} off.",
             "I took the {the} off last week.",
             "The {the} isn't there.",
             "The {the} is no longer there.",
@@ -1854,11 +1862,13 @@ class TakenBack(Conversation):
             "it doesn't have a tag only the {the}",
             "no marks other than the {the}",
             "it has no lock it has {a}",
+            "I never go anywhere without that {the}.",
         )
 
     def test_a_remark_about_a_detail_of_the_mark(self):
         self.keeps(
             "There's also a scratch.",
+            "i got off and then it was gone it has {a} on it",
             "It has no name on it.",
             "There is no writing on the {the}.",
             "There's no tag next to the {the}.",
@@ -1866,6 +1876,8 @@ class TakenBack(Conversation):
             "The paint on the {the} came off.",
             "Some of the {the} came off.",
             "It's not a big {the}.",
+            "The {the} isn't attached very well.",
+            "The {the} is not attached to the front pocket, it's on the side.",
             "It's not a very good {the}.",
             "I don't have a photo of the {the}.",
             "I don't remember where the {the} came from.",
@@ -1883,6 +1895,7 @@ class TakenBack(Conversation):
             "The {the} doesn't come off.",
             "I never took the {the} off.",
             "The {the} almost fell off.",
+            "The {the} has lost one eye.",
             "The {the} came off but I put it back on.",
         )
 
@@ -1890,6 +1903,7 @@ class TakenBack(Conversation):
         self.keeps(
             "The one with the {the} is gone.",
             "The {item} with the {the} is missing.",
+            "The {item} with the {the} fell off the seat.",
             "I lost it with the {the} on it.",
         )
         call = self.talk(BAG, DINO, "My backpack with the dinosaur is gone.")
@@ -1910,6 +1924,52 @@ class TakenBack(Conversation):
                 call = self.talk(BAG, DINO, line)
                 self.assertEqual(call.stage, "confirm")
                 self.assertIn(line.strip("."), call.notes)
+
+    def test_a_mark_that_is_said_to_be_a_sticker(self):
+        first, mark, *_ = MARKED["T-071"]
+        for line in [
+            "The sticker of the mountain peeled off.",
+            "The picture of the mountain is gone.",
+        ]:
+            with self.subTest(line):
+                call = self.talk(first, mark, line)
+                self.assertIsNone(call.lead)
+                self.assertIn(line.strip("."), call.notes)
+
+    def test_a_mark_that_left_its_part_of_the_item(self):
+        lost = "I lost my black headphones on Bus 12."
+        for line in [
+            "The red tape came off the left ear.",
+            "the red tape has come off the ear cup",
+        ]:
+            with self.subTest(line):
+                self.assertIsNone(self.talk(lost, "red tape on them", line).lead)
+
+    def test_a_remark_about_the_mark_reaches_staff(self):
+        for line in [
+            "I moved the dinosaur to my jacket.",
+            "I decided to take the dinosaur off.",
+            "I gave the dinosaur to my niece.",
+            "I don't see a dinosaur on it.",
+            "No, it's a guitar pin.",
+        ]:
+            with self.subTest(line):
+                call = self.talk(BAG, DINO, line)
+                self.assertEqual(call.label, "orange backpack")
+                self.assertIn(line.strip(".").split(", ")[-1], call.notes)
+
+    def test_a_mark_with_the_name_of_a_thing(self):
+        first, mark, *_ = MARKED["B-036"]
+        for line in ["No guitar.", "It is orange, no guitar.", "It's plain, no guitar."]:
+            with self.subTest(line):
+                call = self.talk(first, mark, line)
+                self.assertEqual((call.label, call.lead), ("orange backpack", None))
+                self.assertIn("no guitar", call.notes.lower())
+        call = self.talk(BAG, DINO, "Sorry, it's a dog, not a dinosaur.")
+        self.assertEqual((call.label, call.lead), ("orange backpack", None))
+        for line in ["I can't believe I lost the guitar pin.", "I lost my guitar pin with it."]:
+            with self.subTest(line):
+                self.assertEqual(self.talk(first, mark, line).label, "orange backpack")
 
     def test_a_mark_may_come_back(self):
         self.assertEqual(self.talk(BAG, DINO, "no just the dinosaur").lead, "B-024")
@@ -1936,6 +1996,15 @@ class TakenBack(Conversation):
                 self.assertEqual((call.filed, call.lead), (2, None))
                 self.assertIn(line.strip("."), call.notes)
 
+    def test_a_thing_named_after_a_mistake(self):
+        for line, label in [
+            ("I lost my god of war figurine on Line 2.", "god of war figurine"),
+            ("I lost my bad weather jacket on Line 2.", "bad weather jacket"),
+        ]:
+            with self.subTest(line):
+                self.assertIn(label, " ".join([self.talk(line).label, self.talk(line).notes]))
+        self.assertIn("mistakes", self.talk("I lost my mistakes notebook on Line 2.").notes)
+
     def test_my_mistake_is_no_lost_thing(self):
         for line in ["Sorry, my mistake.", "My bad.", "My mistake, there is no dinosaur."]:
             with self.subTest(line):
@@ -1948,3 +2017,174 @@ class TakenBack(Conversation):
             self.assertEqual(say.reference_in(text, asked=True), "")
         text = "i reported it by telephone my reference is 25623406"
         self.assertEqual(say.reference_in(text), "25623406")
+
+
+class WhatIsGone(Conversation):
+    """The thing that is missing is the subject of the sentence, not the last thing named."""
+
+    def test_an_item_with_something_is_gone(self):
+        for line, label, notes in [
+            ("My backpack with my laptop is gone.", "backpack", "my laptop"),
+            ("My backpack with my laptop in it was stolen.", "backpack", "my laptop in it"),
+            ("My wallet with my credit card has been stolen.", "wallet", "my credit card"),
+            ("My wallet with my bus pass is missing.", "wallet", "my bus pass"),
+            ("My suitcase with all my shoes is missing.", "suitcase", "all my shoes"),
+            (
+                "My purse with my phone and my keys is gone.",
+                "handbag",
+                "purse; my phone and my keys",
+            ),
+            ("I think my backpack with my laptop was stolen.", "backpack", "my laptop"),
+            ("My ukulele with my name tag is gone.", "ukulele", "my name tag"),
+            ("I got off and now my wallet with the fox is gone.", "wallet", "the fox"),
+            ("My orange backpack with a guitar pin is gone.", "orange backpack", "a guitar pin"),
+            (
+                "My black phone with the daisy sticker is missing since yesterday.",
+                "black phone",
+                "the daisy sticker",
+            ),
+            (
+                "My red suitcase with a yellow ribbon on the handle has been missing since Monday.",
+                "red suitcase",
+                "a yellow ribbon on the handle",
+            ),
+            (
+                "My phone with a black leather case has been missing since this morning.",
+                "phone",
+                "a black leather case",
+            ),
+            (
+                "My black phone with the daisy sticker is missing. I was on Line 3.",
+                "black phone",
+                "the daisy sticker",
+            ),
+        ]:
+            with self.subTest(line):
+                call = self.talk(line)
+                self.assertEqual((call.label, call.notes), (label, notes), call.last_reply)
+
+    def test_the_last_thing_is_gone_where_it_is_the_subject(self):
+        for line, label in [
+            ("I was on the bus with my friend and my phone was gone.", "phone"),
+            ("I got off the train with my bag but my keys were gone.", "keys"),
+            ("I was in my office with my laptop and my wallet was stolen.", "wallet"),
+            ("My keys were gone.", "keys"),
+        ]:
+            with self.subTest(line):
+                self.assertEqual(self.talk(line).item, label)
+
+    def test_a_missing_part_stays_in_the_note(self):
+        for line, notes in [
+            (
+                "I left my red suitcase on Line 9, it has a scratch and one wheel is missing.",
+                "a scratch and one wheel is missing",
+            ),
+            (
+                "I left my orange backpack on Line 2, it had a green dinosaur but it is gone.",
+                "a green dinosaur but it is gone",
+            ),
+        ]:
+            with self.subTest(line):
+                call = self.talk(line)
+                self.assertEqual((call.notes, call.lead), (notes, None))
+
+
+class SelfCorrection(Conversation):
+    def test_a_correction_after_an_apology(self):
+        for said, label in [
+            ("sorry, my bad, it's a blue scarf", "blue scarf"),
+            ("Sorry, my mistake, it's a blue scarf.", "blue scarf"),
+            ("no, my mistake, it is a hat", "hat"),
+            ("sorry, my fault, it's a hat", "hat"),
+            ("My apologies, it's a hat.", "hat"),
+            ("My mistake, it was a brown handbag, not a scarf.", "brown handbag"),
+            ("Sorry, my mistake, my scarf is black.", "black scarf"),
+            ("Sorry, my mistake, a hat.", "hat"),
+            ("Actually, my mistake, black, not green.", "black scarf"),
+            ("my goodness, it was a brown handbag, not a scarf", "brown handbag"),
+            ("oh my god it was a brown handbag, not a scarf", "brown handbag"),
+        ]:
+            for before in (["I lost my green scarf on Line 9."], ["I lost my green scarf."]):
+                with self.subTest(said, before=before):
+                    self.assertEqual(self.talk(*before, said).label, label)
+        call = self.talk(
+            "I lost my green scarf on Line 9.", "Yes.", "sorry, my mistake, it was a hat"
+        )
+        call.turn("Yes.")
+        call.turn("Yes.")
+        self.assertEqual((call.filed, call.label), (2, "hat"))
+
+    def test_one_correction_is_no_route(self):
+        call = self.talk(*MARKED["S-132"][:2], "One correction, there's no ribbon on it.")
+        self.assertEqual((call.route, call.lead), ("Bus 7", None))
+        call = self.talk(*MARKED["S-132"][:2], "One correction, the suitcase is blue.")
+        self.assertEqual((call.label, call.route), ("blue suitcase", "Bus 7"))
+
+    def test_the_color_of_a_part(self):
+        for code, line in [
+            ("S-132", "The ribbon isn't red, it's yellow."),
+            ("S-132", "The wheels aren't black, they're white."),
+            ("P-012", "The case is actually white."),
+            ("S-132", "The ribbon is actually yellow."),
+            ("S-132", "It's yellow, the ribbon, not the suitcase."),
+            ("S-132", "It's not a red ribbon, it's yellow."),
+            ("T-071", "It's not a blue mountain, it's purple."),
+            ("K-008", "The Eiffel Tower isn't silver, it's brown."),
+            ("B-036", "The guitar isn't brown, it's black."),
+        ]:
+            with self.subTest(line):
+                first, mark, *_ = MARKED[code]
+                before = self.talk(first, mark).label
+                self.assertEqual(self.talk(first, mark, line).label, before)
+        self.assertEqual(
+            self.talk(BAG, DINO, "The backpack is actually blue.").label, "blue backpack"
+        )
+        call = self.talk("I lost my umbrella on Line 1.", "Black, the handle is broken.")
+        self.assertEqual(call.label, "black umbrella")
+
+    def test_a_neutral_color_keeps_the_lead(self):
+        first, mark, *_ = MARKED["S-132"]
+        for line in ["It has black wheels.", "It has a white name tag."]:
+            with self.subTest(line):
+                self.assertEqual(self.talk(first, mark, line).lead, "S-132")
+        self.assertIsNone(self.talk(first, mark, "The ribbon is orange.").lead)
+
+    def test_the_story_of_an_item_changes_nothing(self):
+        call = self.talk("I lost my hat on Line 1.", "cancel", "It was a gift.")
+        self.assertEqual(call.stage, "cancelled")
+        call = self.talk("I lost my hat on Line 1.", "yes", "It was a gift from my mother.")
+        self.assertIn("Your report is filed", call.last_reply)
+
+    def test_a_list_of_what_was_not_inside(self):
+        call = self.talk(BAG, DINO, "no books, no laptop, just clothes")
+        self.assertEqual(call.label, "orange backpack")
+        self.assertEqual(self.talk(BAG, DINO, "no, no, it's a laptop").item, "laptop")
+
+    def test_a_route_that_somebody_else_remembers(self):
+        for line in [
+            "no, my husband says it was Line 1",
+            "my wife says Line 1",
+            "he says it was Line 1",
+            "my ticket says Line 1",
+        ]:
+            with self.subTest(line):
+                self.assertEqual(self.talk(BAG, DINO, line).route, "Line 1")
+                self.assertEqual(self.talk("I left my orange backpack.", line).route, "Line 1")
+        call = self.talk(BAG, "the sticker says Line 1")
+        self.assertEqual(call.route, "Line 2")
+
+    def test_a_mark_and_a_missing_part(self):
+        call = self.talk(
+            "I left my red suitcase on Bus 7, it has a yellow ribbon and one wheel is missing"
+        )
+        self.assertEqual(call.lead, "S-132")
+
+    def test_small_talk_is_no_lost_thing(self):
+        for line in [
+            "sorry, my English is bad",
+            "sorry, my dog is barking",
+            "sorry, my battery is low",
+            "sorry, my connection is bad",
+        ]:
+            with self.subTest(line):
+                self.assertEqual(self.talk(BAG, DINO, line).label, "orange backpack")

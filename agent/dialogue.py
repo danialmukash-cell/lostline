@@ -45,8 +45,11 @@ LIMIT = "That’s the limit of three reports for one call. Please call again for
 
 # "Actually", "sorry" and the like divide what was said first from the correction.
 FIX = re.compile(
-    r"\b(?:actually|i meant|i mean|sorry|correction|(?<!to )wait(?! for)|it was really|make (?:that|it)|scratch that|"
-    r"no (?=(?:it|its|line|bus|the|on|my|not|number|that|a|an)\b)|change (?:it|that|the \w+)(?: to)?)\b"
+    r"\b(?:actually|i meant|i mean|sorry|(?:one )?correction|(?<!to )wait(?! for)|it was really|make (?:that|it)|scratch that|"
+    r"no (?=(?:it|its|line|bus|the|on|my|not|number|that|a|an)\b)|change (?:it|that|the \w+)(?: to)?|"
+    # "Sorry, my bad, it's a hat". Nobody has lost a mistake.
+    r"my (?:mistake|fault|apolog(?:y|ies)|god(?! of\b)|gosh|goodness)|"
+    r"my (?:bad|error)(?=$| (?:its?|i|the|no|not|that|this|there|theres|they|theyre|my|an?)\b))\b"
 )
 CLUE = re.compile(
     r"\b(?:with(?! (?:me|us|him|her|them)\b)|it has|it had|they have|they had|theres|there is|there are|there was|"
@@ -57,7 +60,7 @@ DESCRIBES = re.compile(
     r"looks like|shaped|made of|wrapped|tied|painted|printed|"
     r"in (?:the|my|a|its) (?:\w+ )?(?:pocket|side|front|back|bottom|top)|(?:was|were|is|are) in it|"
     r"hanging|clipped|mark|scratch|stain|tear|torn|broken|sticker|"
-    r"(?:the|one|its|both|each) \w+(?: \w+)? (?:is|was|are|were|looks))\b"
+    r"(?:the|one|its|both|each) \w+(?: \w+)? (?:is|was|are|were|isnt|wasnt|arent|werent|looks))\b"
 )
 REQUEST_TO_ADD = re.compile(
     r"^(?:(?:please|yes|and|oh|ok|okay) )*(?:can|could|would) you (?:please )?(?:also )?(?:add|note|write|mention|say)(?: down)?\b"
@@ -116,8 +119,33 @@ ALSO_LOST = re.compile(
 )
 # "My backpack with the dinosaur is gone": the backpack is.
 ITEM_IS_GONE = re.compile(
-    r"(?<! that)(?<! which) (?:is|are|was|were|has been|went) (?:gone|missing|lost|stolen)$"
+    r"(?<! that)(?<! which) (?:is|are|was|were|has been|have been|has gone|have gone|went) "
+    r"(?:gone|missing|lost|stolen)\b"
 )
+# "My backpack with ...", "I think the phone that has ...", but not "I lost my backpack with ..."
+# or "I was in my car with ...".
+_NOT_AFTER = "".join(
+    rf"(?<!\b{word} )"
+    for word in "in at on from near to with by of for off into inside under behind lost left forgot dropped "
+    "misplaced missing took have had got found brought put see seen find".split()
+)
+OWNER_OF = re.compile(
+    rf"\b{_NOT_AFTER}(?:my|our|the|his|her) \w+(?: \w+){{0,3}} "
+    r"(?=(?:with|(?:that|which) (?:has|had|have))\b)"
+)
+# "I lost the guitar pin" is about a mark.
+ON_IT = re.compile(
+    r" (?:pin|badge|patch|sticker|decal|charm|key ?chain|key ?ring|toy|print|logo)s?\b"
+)
+# "It's yellow, the ribbon"
+LAST_COMES_THE_PART = re.compile(
+    rf"^(?:its|it is|theyre) {SHADE}{COLOR} the (\w+)\b(?! (?:is|was|are|were|isnt|has)\b)"
+)
+# "No books, no laptop, just clothes"
+NOR = re.compile(
+    r"\bno (?!no\b|wait\b|sorry\b)(?:\w+ ){1,2}(?:and |or )?no (?!(?:its?|no|not|an?|the|my|i)\b)\w"
+)
+SOMEONE_DOES = re.compile(r"\b(?:i|we|you|he|she|they|is|are|was|were|but)\b")
 CONNECTED = re.compile(r"(?:(?:and|but|also|so|oh|plus|well)\b ?)*")
 _NOT = (
     r"(?:not|isnt|wasnt|arent|werent|is not|was not|are not|were not|instead of|rather than|never)"
@@ -184,7 +212,8 @@ NOT_AN_ITEM = re.compile(
     r"you|we|me|he|she|they|something|it|things|stuff|item|thing|everything|anything|nothing|one|that|them|this|here|"
     r"there|mind|wrong|number|again|later|today|tomorrow|line|bus|report|reference|know|think|try|hear|out|thats|its|"
     r"im|ill|id|ive|names?(?! (?:tag|badge|plate)\b)|problem|question|address|email|all|set|done|finished|skip|pass|unknown|none|nope|nah|dunno|cancel|stop|mine|favorite|own|also|old|"
-    rf"(?:{say.PERSON})s?)\b|\b(?:mistakes?|bad|fault|error|apolog(?:y|ies)|goodness|god|gosh)$"
+    rf"since|after|before|during|until|(?:{say.PERSON})s?)\b|"
+    r"\b(?:mistakes?|bad|fault|error|apolog(?:y|ies)|goodness|god|gosh)$"
 )
 
 
@@ -905,6 +934,10 @@ class Call:
         """(start, end, thing) for "my keys were gone": the thing right before the verb."""
         for m in say.WENT.finditer(text):
             before = text[: m.start()]
+            # "My backpack with my laptop is gone": not the laptop.
+            owner = OWNER_OF.search(before)
+            if owner and not SOMEONE_DOES.search(before, owner.end()):
+                before = before[: owner.end()]
             near = [
                 n
                 for n in nouns_in(before)
@@ -933,8 +966,13 @@ class Call:
 
     def about_part(self, clause):
         """ "The handle is not brown", but not "the boots are not brown"."""
-        thing = re.search(r"\bthe (\w+) (?:is|was|are|were|isnt|wasnt|arent|werent)\b", clause)
-        item = self.names(clause) | {"item", "thing", "color", "colour"}
+        thing = (
+            re.search(r"\bthe (?:\w+ )?(\w+) (?:is|was|are|were|isnt|wasnt|arent|werent)\b", clause)
+            # "It's not a red ribbon"
+            or re.search(rf"\b{_NOT} an? {SHADE}{COLOR} (?!its?\b|not?\b|but\b|and\b)(\w+)", clause)
+            or LAST_COMES_THE_PART.search(clause)
+        )
+        item = self.names(clause) | {"item", "thing", "one", "color", "colour"}
         return bool(thing) and thing[1] not in item
 
     def statement(self, text, marked=False):
@@ -984,17 +1022,27 @@ class Call:
         if marked and (bag := bag_in(text)) and len(text.split()) <= 3:
             return bag, ""
         # "My initials" is a detail. Only a plain correction brings in an unknown word.
-        if (owned or article) and corrected and not asking_detail and len(text.split()) <= 3:
+        told = re.search(r" (?:is|are|was|were)\b", text)  # "sorry, my English is bad"
+        if (
+            (owned or article)
+            and corrected
+            and not (asking_detail or told)
+            and len(text.split()) <= 3
+        ):
             if name := nickname("my " + text):
                 self.called = name
                 return self.finder.guess(name) or name, " and ".join(say.colors_in(text))
         return "", ""
 
-    @staticmethod
-    def parts(raw, text):
+    def parts(self, raw, text):
         """The sentence cut where a correction starts: (offset, words, clauses)."""
-        found, at = [], 0
-        ends = [(m.start(), m.end()) for m in FIX.finditer(text)] + [(len(text), len(text))]
+        found, at, ends = [], 0, []
+        for m in FIX.finditer(text):
+            # "The handle is actually black" is one statement about the handle.
+            told = re.search(r"\bthe \w+ (?:is|are|was|were) $", text[: m.start()])
+            if not (told and m[0] == "actually" and self.about_part(told[0])):
+                ends.append((m.start(), m.end()))
+        ends.append((len(text), len(text)))
         for end, following in ends:
             clauses = [
                 text[max(a, at) : min(a + len(words), end)].strip()
@@ -1347,6 +1395,7 @@ class Call:
                 described = described or (
                     self.describes(clause)
                     and (self.about_part(clause) or not ONLY_DENIED.fullmatch(clause))
+                    or bool(re.search(rf"\b{_NOT} an? ", clause) and self.about_part(clause))
                 )
             elif not described:
                 if named and item and named != item:
@@ -1373,7 +1422,9 @@ class Call:
         cut = CLUE.search(part, end)
         if not cut or not part[cut.end() :].strip():
             return ""
-        if lost := ITEM_IS_GONE.search(part, cut.end()):
+        owner = OWNER_OF.search(part[: cut.end()])
+        lost = ITEM_IS_GONE.search(part, cut.end()) if owner else None
+        if lost and not DESCRIBES.search(part, lost.end()):
             part = part[: lost.start()]
         return self.quote(raw, offset, part, cut.end())
 
@@ -1413,10 +1464,25 @@ class Call:
             color = ""  # "The red one" names a line
         if not item and (lost := self.lost_instead(part)):
             item, color = lost
+        if item and item != self.item:
+            # "No guitar", "it's a dog, not a duck", "the guitar isn't brown, it's black" are about
+            # the mark.
+            if self.lead and (
+                self.finder.takes_back(raw, self.lead)
+                or re.search(rf"\bthe {re.escape(item)}\b", part)
+                and self.finder.mentions(item, self.lead)
+            ):
+                item = color = ""
+            elif NOR.search(part):
+                item = ""
+        elif color and LAST_COMES_THE_PART.search(part) and self.about_part(part):
+            color = ""
         if not color and not item:
             denied = DENIED.search(part)
             if denied and COLORS[denied["c"]] == self.color:
-                part_of_it = self.about_part(part[: denied.end()])
+                part_of_it = self.about_part(
+                    part[: denied.end() + len(re.match(r"(?: \w+)?", part[denied.end() :])[0])]
+                )
                 if not (part_of_it or self.about_mark(part[: denied.start()], clauses)):
                     self.color = ""
                     return True, ""
@@ -1485,6 +1551,8 @@ class Call:
             if re.search(r"\b(?:inside|in it|on it|in there|in (?:the|my) \w+)\b", rest):
                 continue
             for start, end, kind in nouns_in(rest):
+                if ON_IT.match(rest[end:]):
+                    break
                 if re.fullmatch(OWN_WORDS, rest[:start]) and re.search(
                     r"\b(?:my|our|a|an|the)\b", rest[:start]
                 ):
@@ -1560,13 +1628,18 @@ class Call:
                 return None
             if wondering:
                 return self.aside("I can’t answer that one, but staff can.")
+            if self.lead and self.finder.mentions(raw, self.lead):
+                return None  # whatever is said about the mark, staff should read it
             # "Black leather" or "a frog" describes the item. "Skip" or a name does not.
+            bare = re.sub(
+                r"^(?:(?:no|oh|well|sorry) )+(?:(?:its|it is|it was) )?(?=an? )", "", text
+            )
             tells = say.looks(text) or re.search(
                 r"^(?:an?|two|three|some|with|made) \w|\b(?:its|is|was|are|were) in (?:an?|my|the|its) \w",
-                text,
+                bare,
             )
             if say.colors_in(text) or (
-                tells and len(text.split()) <= 6 and not CHATTER.search(text)
+                tells and len(bare.split()) <= 6 and not CHATTER.search(bare)
             ):
                 return None
             return (

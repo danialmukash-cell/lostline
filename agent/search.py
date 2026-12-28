@@ -146,10 +146,14 @@ NEGATION = re.compile(
 # so "my bag is gone, it has a guitar pin" is no denial.
 _OFF = "off|away|out"
 _THINGS = r"(?:bag|one|pack|backpack|rucksack|case|phone|keys|suitcase|wallet|(?:water )?bottle|umbrella|headphones)"
+# "It fell off the seat", "it fell out of my pocket": the whole thing did.
+_FROM_PLACE = r" (?:of )?(?:the|my|a) (?:\w+ )?(?:seat|lap|bench|shelf|rack|table|pocket|bag|hand|bus|train|tram)\b"
 GONE = re.compile(
-    rf"\b(?:used to|(?:fell|fallen|came|come|broke|broken|wore|worn|peeled|rubbed|snapped|torn|tore|washed|faded) (?:{_OFF})|"
+    rf"\b(?:used to|(?:fell|fallen|came|come|broke|broken|wore|worn|peeled|rubbed|snapped|torn|tore|washed|faded) (?:{_OFF})(?!{_FROM_PLACE})|"
     rf"(?:took|taken|cut|ripped|peeled|tore|pulled) (?:\w+ ){{0,4}}off|(?:removed|threw away|lost) (?:it|that|them|the)|"
-    rf"(?:(?:my|the|an) other|another|a different) {_THINGS}|my old one)\b|"
+    rf"(?:(?:my|the|an) other|another|a different) {_THINGS}|my old one|got lost|threw (?:\w+ ){{1,4}}away|had to take (?:\w+ ){{1,4}}off)\b|"
+    # "The dinosaur's gone", but not "it's gone"
+    r"\b(?!(?:its|is|was|has)\b)\w+s gone\b|"
     r"(?<!bag )(?<!backpack )(?<!phone )(?<!wallet )(?<!umbrella )(?<!suitcase )(?<!keys )(?<!headphones )(?<!bottle )"
     r"\b(?:is|are|was|were|went|has|been) (?:(?:now|all|been|just) )?(?:gone|missing|removed|lost)\b"
 )
@@ -159,7 +163,7 @@ ELSEWHERE = re.compile(
     r"(?<!the )\binside\b(?! (?:flap|corner|cover))"
 )
 REFERS_BACK = re.compile(
-    r"(?:and |then )?(?:its?|theyre|that|this|they|those|one|i \w+ (?:it|them|that))\b"
+    r"(?:and |then )?(?:its?|theyre|that|this|they|those|one(?! \w+ (?:is|are|was|were)\b)|i \w+ (?:it|them|that))\b"
 )
 # "There is no dinosaur", "it's not a dinosaur": the thing that follows is not there.
 _A = r"(?: (?:an?|any|the|that|my)\b)?"
@@ -167,11 +171,11 @@ _LOOKS = rf"(?:{COLOR}|big|small|large|little|tiny|new|old|very|real|good|great|
 NOT_THERE = re.compile(
     rf"\b(?:(?<!\bi )(?<!\bwe )(?<!\byou )(?:doesnt|didnt|does not|did not|dont|do not|hasnt|havent|has not|have not|"
     rf"never|no longer)(?: (?!(?:i|it|we|you|they) )\w+)? (?:have|has|had|got)\b{_A}|"
-    rf"no(?! longer\b)|without(?! (?:the|my)\b){_A}|"
+    rf"no longer(?! (?:there|on|in|attached|have|has|had|got)\b){_A}|no(?! longer\b)|without(?! (?:the|my|that)\b){_A}|"
     rf"there (?:isnt|wasnt|arent|werent|is not|was not|are not|was never|never was)\b{_A}|"
     rf"(?:isnt|wasnt|arent|werent|not) (?:really |actually )?(?:shaped )?(?:like )?(?:an?|any|the)(?! {_LOOKS}\b)|"
     r"(?:dont|do not|didnt) (?:think|believe) (?:that )?(?:theres|there (?:is|was|are|were)|"
-    rf"(?:it|they|this|that|(?:the|my) \w+) (?:even |ever |still |actually |really )?(?:has|had|have))\b{_A}|"
+    rf"(?:its|it|they|this|that|(?:the|my|this|that|these|those) (?:\w+ )?\w+) (?:even |ever |still |actually |really )?(?:has|had|have|got))\b{_A}|"
     r"(?:(?<!\bi )(?<!dont )(?<!not )(?<!never )(?<!wont )(?<!cant )(?<!didnt )(?<!wouldnt )(?:forget|ignore)|"
     r"(?<!not )(?<!never )(?:wrong|mistaken|confused) about|(?:mistake|mixed up) (?:about|with)) (?:the|that|an?))\b"
 )
@@ -184,13 +188,16 @@ THING_ENDS = re.compile(
 )
 # "The dinosaur isn't there", "the dinosaur was a mistake": the thing that stands before is not there.
 WAS_NOT = re.compile(
-    r"\b(?:(?:isnt|wasnt|arent|werent|not|never|no longer) (?:\w+ )?(?:there|attached|"
+    r"\b(?:(?:isnt|wasnt|arent|werent|not|never|no longer) (?:\w+ )?(?:there|attached(?! (?:very|too|well|with|to (?!(?:it|them|this|that)\b))\b)|"
     rf"on (?:it|this|that|them|these|those|there|here|(?:the|my) {_THINGS}))|(?:was|is) (?:a mistake|wrong))\b"
+)
+IS_GONE = re.compile(
+    r"(?:is|are|was|were|went|has|been) (?:\w+ )?(?:gone|missing|removed|lost)\b(?! (?:the|its|my|an?)\b)"
 )
 NOT_MINE = re.compile(rf"\bon my \w+s {_THINGS}\b")  # "It's on my wife's backpack"
 # "The tag next to the dinosaur", "the edge of the ribbon", "the backpack with the dinosaur".
 BESIDE = re.compile(
-    r"\b(?:next to|near|beside|behind|above|below|under|around|on|of|(?<!took )(?<!taken )(?<!cut )off) "
+    r"\b(?:next to|near|beside|behind|above|below|under|around|on|(?<!sticker )(?<!picture )(?<!image )(?<!patch )(?<!stamp )(?<!decal )of|(?<!took )(?<!taken )(?<!cut )off) "
     rf"(?:the|my|its?|that|this|them)\b.*|\b(?:{_THINGS}|it) (?:with|(?:that|which) (?:has|had))\b.*"
 )
 # "The dinosaur's tail fell off" leaves the dinosaur.
@@ -199,19 +206,20 @@ PIECE_OF = re.compile(
 )
 # "It never came off", "it almost fell off", "nobody took it off", "I used to love it".
 STAYS = re.compile(
-    r"\b(?:never|not|hasnt|havent|hadnt|didnt|doesnt|dont|wont|cant|almost|nearly|to|might|may|could|nobody|no one)"
+    r"\b(?:never|not|hasnt|havent|hadnt|didnt|doesnt|dont|wont|cant|almost|nearly|(?<!had )(?<!decided )to(?! fall off so i took)|might|may|could|nobody|no one)"
     r"(?: \w+)? (?:come|came|fall|fell|fallen|take|took|taken|break|broke|broken|lose|lost|removed?|gone|missing)\b|"
     r"\bused to (?!(?:be|have)\b)|\bworn out\b"
 )
 # A fear, a condition or a thing that was repaired takes nothing back. "I'm afraid" is mere politeness.
 FEARED = re.compile(
-    r"\b(?:hope|hoping|hopefully|worried|worry|scared|if|unless|make sure|in case|careful|wish)\b|"
+    r"\b(?:hope|hoping|hopefully|worried(?! because)|worry|scared|(?:if|in case)(?! (?:it|this|that) (?:helps|matters))|"
+    r"unless|make sure|careful|wish)\b|"
     rf"^(?:(?:and|but|so) )?(?:my|the) other {_THINGS} (?:has|had|doesnt|never)\b"
 )
 PUT_BACK = re.compile(
-    r"\b(?:put|glued|sewed|sewn|stuck|clipped|tied|taped|pinned) (?:it|them|that|the \w+) back\b"
+    r"\b(?<!never )(?<!didnt )(?<!couldnt )(?<!not )(?<!cant )(?:put|glued|sewed|sewn|stuck|clipped|tied|taped|pinned) (?:it|them|that|the \w+) back\b"
 )
-NEXT_CLAUSE = re.compile(r"\band (?=(?:it|its|theres|there|has|the|an?|on)\b)")
+NEXT_CLAUSE = re.compile(r"\band (?=(?:it|its|theres|there|has|the|an?|on|one)\b)")
 
 
 def claims(clue):
@@ -253,8 +261,12 @@ def denied(clue):
             things = [THING_ENDS.split(part[m.end() :])[0] for m in NOT_THERE.finditer(part)]
             if m := WAS_NOT.search(part):
                 things.append(BESIDE.sub("", part[: m.start()]))
-            elif (GONE.search(part) or NOT_MINE.search(part)) and not STAYS.search(part):
-                things.append(BESIDE.sub("", part))
+            elif STAYS.search(part) or PIECE_OF.search(BESIDE.sub("", part)):
+                pass  # "the dinosaur has lost one eye"
+            elif m := GONE.search(part) or NOT_MINE.search(part):
+                # "It was gone, it has a dinosaur": what follows is not gone.
+                ends = IS_GONE.match(part, m.start())
+                things.append(BESIDE.sub("", part[: m.start()] if ends else part))
             yield from (thing for thing in things if not PIECE_OF.search(thing))
 
 
@@ -367,6 +379,9 @@ class Finder:
         # One word is no sentence, so compare it with the feature alone.
         return text, feature if len(set(words) - STOP) == 1 else mark, feature
 
+    def record(self, code):
+        return next(x for x in self.catalog if x["id"] == code)
+
     def names(self, words, record):
         """How closely a word or a pair of words names the distinctive feature of the record."""
         pieces = [
@@ -380,9 +395,13 @@ class Finder:
         other = np.max(named @ self.others[record["id"]].T, axis=1)
         return float(np.max(np.where(near > other, near, 0)))
 
+    def mentions(self, text, code):
+        """Whether these words name the feature of a record, in whatever sense."""
+        return self.names(everyday(norm(text)).split(), self.record(code)) >= self.FEATURE
+
     def takes_back(self, clue, code):
         """Whether these words deny the feature of a record that an earlier clue has named."""
-        record = next(x for x in self.catalog if x["id"] == code)
+        record = self.record(code)
         return any(
             self.names(words, record) >= self.FEATURE
             for part in denied(clue)
@@ -417,7 +436,7 @@ class Finder:
         named = set(colors_in(described))
         recorded = {c for m in best["marks"] for c in colors_in(norm(m))}
         if named and recorded and not alike(named, mark=True) & recorded:
-            return Result(len(pool), conflict=True)
+            return Result(len(pool), conflict=feature >= self.FEATURE)
         clear = len(ranked) == 1 or score - ranked[1][0] >= self.GAP
         # A shared place such as "on the zipper" is not enough: the clue has to name the
         # distinctive thing. This nominates a lead for staff, never authenticates a caller.
