@@ -528,11 +528,20 @@ is_misheard = re.compile(
     r"\b(?:you (?:got|have|heard|misheard)\b.*\b(?:wrong|me)|(?:thats|that is|this is|the (?:line|bus|route|item|color) is) "
     r"(?:wrong|not right|not correct|incorrect|a mistake))\b"
 ).search
+_RETELL = r"(?:say|start|try|do|repeat|rephrase|correct)\b"
+# "Let me say it again", "that's not right", "wrong color": what follows is the correction.
+AGAIN = (
+    rf"let me {_RETELL}(?: (?:it|that|this|over|again|myself|all))*|"
+    r"(?:thats|that is|its) (?:wrong|not right|not correct|incorrect)|you (?:got|have) (?:that|it|this) wrong|"
+    r"(?:i got (?:that|it)|i said (?:that|it)|the|thats the) wrong(?: (?:colou?r|item|thing|line|route|bus))?|"
+    r"wrong (?:colou?r|item|thing|line|route|bus)|im mixing (?:things|it|that|them) up|"
+    r"i (?:mixed|messed) (?:things|it|that|them) up"
+)
 is_hold = re.compile(
     LEAD + r"(?:(?:yes|yeah|no|ok|okay|please|just|sorry|can you|could you) )*"
     r"(?:wait|hold on|hang on|bear with me|(?:give me |just )?(?:a|one) (?:second|sec|moment|minute)|"
     r"let me (?:think|check|see|look|find|get|watch|grab)\b.*)"
-    r"(?: (?:please|a|one|just|for|second|sec|moment|minute|there|let me \w+.*))*"
+    rf"(?: (?:please|a|one|just|for|second|sec|moment|minute|there|let me (?!{_RETELL})\w+.*))*"
 ).fullmatch
 _AGAIN = r"(?:that|it|this|you|the (?:number|reference|question|code|digits)|my (?:number|reference|code))"
 _repeats = re.compile(
@@ -548,7 +557,8 @@ _repeats = re.compile(
 
 def is_repeat(text):
     slowly = re.search(
-        r"\b(?:say|repeat|read) (?:it|that|this|the|them)\b.*\b(?:again|slow(?:er|ly))\b", text
+        r"(?<!let me )\b(?:say|repeat|read) (?:it|that|this|the|them)\b.*\b(?:again|slow(?:er|ly))\b",
+        text,
     )
     return bool(_repeats(text) or slowly) and text != "like what"
 
@@ -1232,9 +1242,11 @@ def route_in(text, answering=False):
     spans = route_spans(text, answering)
     if not spans:
         return ""
-    if len({name for *_, name in spans}) > 1 and (loss := LOSS.search(text)):
+    if len({name for *_, name in spans}) > 1:
         for (_, end, name), (start, _, _) in zip(spans, spans[1:]):
-            if start > loss.end() and _TRANSFER.search(text[end:start]):
+            # "I lost it on Line 3 and then took bus 9", but not "... and then I lost it on bus 9".
+            losses = [m.end() for m in LOSS.finditer(text[:start])]
+            if losses and _TRANSFER.search(text[max(end, losses[-1]) : start]):
                 return name
     return spans[-1][2]
 
@@ -1276,15 +1288,27 @@ def colors_in(text):
     return list(dict.fromkeys(COLORS[h] for h in hits))
 
 
+_SIZE = "small|big|large|little|old|new|long|short|thin|thick"
+_MATERIAL = (
+    "leather|wool|woolen|woollen|woolly|tartan|plaid|straw|felt|cotton|plastic|metal|nylon|canvas|denim|suede|silk|fabric|cloth|knitted|velvet|rubber|"
+    "wooden|steel|fleece|linen|corduroy|shiny|faded|checked|striped|plain|samsung|sony|apple|iphone|android|pixel|bose|"
+    "jbl|beats|nike|adidas|puma|dewalt|bosch|lenovo|dell|hp|asus|gucci|prada|zara|samsonite|osprey|jansport"
+)
+
+
 def color_of(text, start, end, noun):
     """The color that belongs to the noun at start:end, not to a strap, a street or a surname."""
     own = re.split(r"\b(?:my|a|an|the|our|some|this|that|his|her|their|is|was)\b", text[:start])[-1]
     if not (colors := colors_in(own)):
         after = re.match(
-            rf"(?: it)?(?: (?:is|was|in|thats|which is|which was|its|it is|it was|and its|i think its))+ {SHADE}(?P<c>{COLOR})(?: and {SHADE}(?P<d>{COLOR}))?\b(?! \w*(?:line|bus|train|tram|case|bag))",
+            rf"(?: it)?(?: (?:is|was|are|were|in|thats|which is|which was|its|it is|it was|theyre|they are|they were|and its|"
+            rf"i think its))+ {SHADE}(?P<c>{COLOR})(?: and {SHADE}(?P<d>{COLOR}))?\b"
+            rf"(?! \w*(?:case|bag)| (?:line|bus|train|tram)\b(?! {NUMBER}\b))",
             text[end:],
         ) or re.search(
-            rf"\b(?:it is|it was|its|{re.escape(noun)} (?:is|was)) {SHADE}(?P<c>{COLOR})(?: and {SHADE}(?P<d>{COLOR}))?(?: colou?r)?(?=$| (?:and|on|i|it|with|but)\b)",
+            rf"\b(?:it is|it was|its|theyre|they are|they were|{re.escape(noun)} (?:is|was|are|were)) "
+            rf"(?:(?:an?|and|{_SIZE}|{_MATERIAL}) )*{SHADE}(?P<c>{COLOR})(?: and {SHADE}(?P<d>{COLOR}))?(?: colou?r)?"
+            rf"(?=$| (?:and|on|i|it|with|but|ones?|{_MATERIAL}|{_VEHICLE} {NUMBER})\b)",
             text,
         )
         colors = [COLORS[c] for c in after.group("c", "d") if c] if after else []
@@ -1320,12 +1344,6 @@ def described_from(part, start, pieces):
     return None
 
 
-_MATERIAL = (
-    "leather|wool|woolen|woollen|woolly|tartan|plaid|straw|felt|cotton|plastic|metal|nylon|canvas|denim|suede|silk|fabric|cloth|knitted|velvet|rubber|"
-    "wooden|steel|fleece|linen|corduroy|shiny|faded|checked|striped|plain|samsung|sony|apple|iphone|android|pixel|bose|"
-    "jbl|beats|nike|adidas|puma|dewalt|bosch|lenovo|dell|hp|asus|gucci|prada|zara|samsonite|osprey|jansport"
-)
-_SIZE = "small|big|large|little|old|new|long|short|thin|thick"
 _MARKS = (
     "cracks?|cracked|dents?|dented|scratch(?:es|ed)?|stains?|stained|stickers?|logos?|tags?|labels?|straps?|zips?|zippers?|"
     "handles?|pockets?|patch(?:es)?|pins?|badges?|ribbons?|bow|keychains?|keyrings?|charms?|stripes?|patterns?|patterned|"
@@ -1342,9 +1360,10 @@ def looks(text):
 
 
 _PLAIN_COLOR = re.compile(
-    rf"(?:(?:yes|oh|well|no|it|its|is|was|they|theyre|were|are|these|those|a|an|the|my|just|{_SIZE}|{_MATERIAL}) )*"
+    rf"(?:(?:yes|oh|well|no|it|its|is|was|they|theyre|were|are|these|those|a|an|the|my|just|sort of|kind of|mostly|"
+    rf"{_SIZE}|{_MATERIAL}) )*"
     rf"{SHADE}(?P<c>{COLOR})(?: and {SHADE}(?P<d>{COLOR}))?"
-    rf"(?: (?:{_MATERIAL}|{_SIZE}|ones?|colou?r|i think|i guess|i believe|maybe|and|(?P<noun>\w+)$))*"
+    rf"(?: (?:{_MATERIAL}|{_SIZE}|(?:over|on|in) ear|wireless|ones?|colou?r|i think|i guess|i believe|maybe|and|(?P<noun>\w+)$))*"
 )
 
 
@@ -1365,6 +1384,9 @@ _COLOR_ONE = re.compile(
 )
 
 
+_FRAMES = re.compile(rf"\b(?P<c>{COLOR}) (?:frames?|rims?)\b")
+
+
 def color_nearby(text, end, pieces, item=""):
     """The color of an item named elsewhere: "headphones on Line 1, the black ones"."""
     after = re.match(
@@ -1372,6 +1394,11 @@ def color_nearby(text, end, pieces, item=""):
     )
     if after:
         return COLORS[after["c"]]
+    if item == "glasses" and (m := _FRAMES.search(text, end)):
+        return COLORS[m["c"]]
+    # "My keys, Line 3, silver" without the commas.
+    if color := plain_color(without_routes(text[end:]), item):
+        return color
     for piece in pieces:
         piece = without_routes(piece)
         if m := _COLOR_ALONE.fullmatch(piece):

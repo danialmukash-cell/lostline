@@ -45,7 +45,8 @@ LIMIT = "That’s the limit of three reports for one call. Please call again for
 
 # "Actually", "sorry" and the like divide what was said first from the correction.
 FIX = re.compile(
-    r"\b(?:actually|i meant|i mean|sorry|(?:one )?correction|(?<!to )wait(?! for)|it was really|make (?:that|it)|scratch that|"
+    rf"\b(?:{say.AGAIN}|"
+    r"actually|i meant|i mean|sorry|(?:one )?correction|(?<!to )wait(?! for)|it was really|make (?:that|it)|scratch that|"
     r"no (?=(?:it|its|line|bus|the|on|my|not|number|that|a|an)\b)|change (?:it|that|the \w+)(?: to)?|"
     # "Sorry, my bad, it's a hat". Nobody has lost a mistake.
     r"my (?:mistake|fault|apolog(?:y|ies)|god(?! of\b)|gosh|goodness)|"
@@ -133,6 +134,12 @@ OWNER_OF = re.compile(
     rf"\b{_NOT_AFTER}(?:my|our|the|his|her) \w+(?: \w+){{0,3}} "
     r"(?=(?:with|(?:that|which) (?:has|had|have))\b)"
 )
+# "My wallet was in my jacket pocket and it fell out": the wallet did.
+_KEPT_IN = re.compile(
+    r"\b(?:in|inside|into|on|onto|on top of|under|out of|from|next to|beside|behind) (?:the|my|our|a|an|his|her) "
+    r"(?:(?!(?:and|or|but|so|when|while|my|our|the|an?|it|they|i|we|is|was|were|are)\b)\w+ ){0,2}?"
+    rf"(?:{NOUN_WORDS}|bags?|pockets?|hands?|lap|seat|rack|shelf|table|floor)\b(?: pockets?\b)?(?: of (?:my|the) \w+)?"
+)
 # "I lost the guitar pin" is about a mark.
 ON_IT = re.compile(
     r" (?:pin|badge|patch|sticker|decal|charm|key ?chain|key ?ring|toy|print|logo)s?\b"
@@ -140,6 +147,9 @@ ON_IT = re.compile(
 # "It's yellow, the ribbon"
 LAST_COMES_THE_PART = re.compile(
     rf"^(?:its|it is|theyre) {SHADE}{COLOR} the (\w+)\b(?! (?:is|was|are|were|isnt|has)\b)"
+)
+_SAID_AGAIN = re.compile(
+    r"(?<!its)(?<!is)(?<!was)(?<!theyre)(?<!are)(?<!were)(?<!and)(?<!not) (?=(?:its|it is|it was|theyre|they are|an?) )"
 )
 # "No books, no laptop, just clothes"
 NOR = re.compile(
@@ -252,6 +262,15 @@ def nickname(text, second_try=False):
     ):
         return ""
     return " ".join(words)
+
+
+def names_a_thing(text):
+    return bool(nickname(say.without_routes(text)))
+
+
+def without_places(text):
+    """Blanks for "in my jacket pocket", so that the other words keep their positions."""
+    return _KEPT_IN.sub(lambda m: " " * len(m[0]), text)
 
 
 class Call:
@@ -911,7 +930,13 @@ class Call:
                 part = part[: stop.start()]
             if re.search(r"\bat (?:home|work|the office)\b", part):
                 continue
-            spans += [(a + loss.end(), b + loss.end(), kind) for a, b, kind in nouns_in(part)]
+            alone = without_places(part)
+            things, inside = nouns_in(alone), nouns_in(part)
+            if inside and not things and (bag_in(alone) is not None or names_a_thing(alone)):
+                part = alone  # "my retainer in a blue box"
+            else:
+                things = things or inside
+            spans += [(a + loss.end(), b + loss.end(), kind) for a, b, kind in things]
             if spans:
                 return spans[0]
             if unnamed is None:
@@ -927,13 +952,16 @@ class Call:
             return went[2]
         # "Brown, with a photo of my dog": the dog is not lost.
         picture = re.search(r"\b(?:with an?|it has|it had|its got|photo of|picture of)\b", text)
-        found = nouns_in(text[: picture.start()] if picture and not losses else text)
+        told = text[: picture.start()] if picture and not losses else text
+        alone = without_places(told)
+        # "My retainer in a blue box"
+        found = [] if names_a_thing(alone) and not nouns_in(alone) else nouns_in(told)
         return found[0] if found and unnamed is None else None
 
     def went_missing(self, text):
         """(start, end, thing) for "my keys were gone": the thing right before the verb."""
         for m in say.WENT.finditer(text):
-            before = text[: m.start()]
+            before = without_places(text[: m.start()])
             # "My backpack with my laptop is gone": not the laptop.
             owner = OWNER_OF.search(before)
             if owner and not SOMEONE_DOES.search(before, owner.end()):
@@ -1274,7 +1302,10 @@ class Call:
                     or self.color
                 )
                 return False, self.tail(raw, offset, part, m.end())
-            self.color = self.statement(plain)[1] or self.color
+            alone = re.fullmatch(rf"(?:(?:my|an?|the) )?{SHADE}{COLOR} \w+", plain)
+            # "Yellow raincoat, Line 5": the color is good even when the thing is not known.
+            shade = say.colors_in(plain) if alone else []
+            self.color = self.statement(plain)[1] or "".join(shade) or self.color
             return False, ""
         start, end, self.item = found
         self.color = (
@@ -1386,7 +1417,7 @@ class Call:
         """(item, color) from the clauses that only name them. The last one wins."""
         item = color = ""
         described = False
-        for clause in clauses:
+        for clause in self.named_twice(clauses, marked):
             if say.is_misheard(clause):
                 marked = True  # "The color is wrong, it's black"
                 continue
@@ -1405,6 +1436,13 @@ class Call:
         if described and not marked and self.color:
             color = ""
         return item, color
+
+    def named_twice(self, clauses, marked):
+        """ "It's a suitcase a small red suitcase" without the comma is two clauses."""
+        for clause in clauses:
+            pieces = _SAID_AGAIN.split(say.without_routes(clause))
+            twice = len(pieces) > 1 and all(self.statement(x, marked) != ("", "") for x in pieces)
+            yield from pieces if twice else [clause]
 
     def describes(self, clause):
         """What follows such a clause is about a mark or the contents: "a ribbon, yellow"."""
@@ -1477,6 +1515,9 @@ class Call:
                 item = ""
         elif color and LAST_COMES_THE_PART.search(part) and self.about_part(part):
             color = ""
+        elif color and (other := DENIED.search(part)) and COLORS[other["c"]] != self.color:
+            if COLORS[other["c"]] in say.colors_in(norm(self.clue)):
+                color = ""  # "It's yellow, not green" is about the ribbon
         if not color and not item:
             denied = DENIED.search(part)
             if denied and COLORS[denied["c"]] == self.color:

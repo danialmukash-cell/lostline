@@ -68,6 +68,12 @@ EXACT = {
     "bookbag": "backpack",
     "book bag": "backpack",
     "headphone": "headphones",
+    "head phones": "headphones",
+    "ear phones": "headphones",
+    "ear buds": "headphones",
+    "suit case": "suitcase",
+    "lap top": "laptop",
+    "raincoat": "jacket",
     "brolly": "umbrella",
     "key": "keys",
     "mobile": "phone",
@@ -222,9 +228,26 @@ PUT_BACK = re.compile(
 NEXT_CLAUSE = re.compile(r"\band (?=(?:it|its|theres|there|has|the|an?|on|one)\b)")
 
 
+_ONE_SIDE = re.compile(
+    r"\b(left|right)(?: \w+)? (?:one|side|ear|earcup|cup|half|strap|handle|wheel)\b"
+)
+
+
+def everything_said(clue):
+    """The words of a clue, with a comma where "not a dog a fox" lacks one."""
+    text = clue.lower().replace("’", "'").replace("'", "")
+    text = re.sub(
+        r"\b(not (?:an?|the) \w+) (?=(?:its |it is |it was )?(?:an?|the) )", r"\1, ", text
+    )
+    text = re.sub(r"(?<=\w) (?=not an? \w+$)", ", ", text)
+    return re.sub(
+        r"^((?:no|sorry|oh|well|actually|wait) )+(?=(?:its |it is |it was )?an? )", "", text
+    )
+
+
 def claims(clue):
     """The parts of a clue that say what the item has. A denied mark is not evidence for it."""
-    text = clue.lower().replace("’", "'").replace("'", "")
+    text = everything_said(clue)
     kept = []
     for piece in re.split(r"[,.;:!?]+|\b(?:but|except|although|though|however)\b", text):
         piece = norm(piece)
@@ -242,7 +265,7 @@ def claims(clue):
                 if REFERS_BACK.match(part):
                     kept = kept[:-1]
             elif NEGATION.search(part):
-                if len(part.split()) <= 3:
+                if len(part.split()) <= 3 and not re.fullmatch(r"not (?:an?|the) \w+", part):
                     kept = []  # "a yellow ribbon, but not anymore"
             elif part and not ELSEWHERE.search(part):
                 kept.append(part)
@@ -251,7 +274,7 @@ def claims(clue):
 
 def denied(clue):
     """The words of a clue for what the item does not have, or has no longer."""
-    text = clue.lower().replace("’", "'").replace("'", "")
+    text = everything_said(clue)
     if PUT_BACK.search(text):
         return
     for piece in re.split(r"[,.;:!?]+|\b(?:but|except|although|though|however)\b", text):
@@ -402,6 +425,10 @@ class Finder:
     def takes_back(self, clue, code):
         """Whether these words deny the feature of a record that an earlier clue has named."""
         record = self.record(code)
+        # "There is no tape on the right side" says nothing about the left one.
+        side = _ONE_SIDE.search(norm(clue))
+        if side and side[1] not in norm(" ".join(record["marks"])).split():
+            return False
         return any(
             self.names(words, record) >= self.FEATURE
             for part in denied(clue)
