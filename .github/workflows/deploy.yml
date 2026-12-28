@@ -35,7 +35,12 @@ jobs:
           for name in FLY_API_TOKEN LOSTLINE_DESK_PASSWORD; do
             [ -n "${!name}" ] || { echo "::error::Add the repository secret $name first."; exit 1; }
           done
-          echo "APP=$(sed -n 's/^app = "\(.*\)"$/\1/p' fly.toml)" >> "$GITHUB_ENV"
+          # A browser cannot sign in with other letters, and nobody would notice until then.
+          if printf %s "$LOSTLINE_DESK_PASSWORD" | tr -d '\r\n' | LC_ALL=C grep -q '[^ -~]'; then
+            echo "::error::LOSTLINE_DESK_PASSWORD may contain only Latin letters, digits and plain signs."; exit 1
+          fi
+          app=$(python3 -c 'import tomllib; print(tomllib.load(open("fly.toml", "rb"))["app"])')
+          echo "APP=$app" >> "$GITHUB_ENV"
       - name: Create the app the first time
         run: |
           apps=$(flyctl apps list --quiet)
@@ -60,7 +65,8 @@ jobs:
         run: flyctl deploy --remote-only --ha=false --wait-timeout 10m --app "$APP"
       - name: Ask the server from outside
         run: |
-          curl -fsS --retry 12 --retry-delay 5 --retry-all-errors "https://$APP.fly.dev/health" | tee health.json
+          # A new address can stay unknown for five minutes when it was asked for too early.
+          curl -fsS --retry 75 --retry-delay 5 --retry-all-errors "https://$APP.fly.dev/health" | tee health.json
           {
             echo "The desk is online: https://$APP.fly.dev"
             echo

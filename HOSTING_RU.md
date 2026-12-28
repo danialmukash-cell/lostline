@@ -6,11 +6,12 @@
 
 Начни с него: если Twilio не примет карту, звонка не будет, и сервер не поможет.
 
-1. На пробном аккаунте ConversationRelay закрыт. Переведи [аккаунт Twilio](https://console.twilio.com) на платный (Upgrade). Нужны карта и пополнение, обычно от $20. Автопополнение оставь выключенным.
-2. Пробный номер при переходе пропадает, поэтому номер покупай после него: американский, с Voice, около $1.15 в месяц.
-3. Выполни шаги [со страницы ConversationRelay](https://www.twilio.com/docs/voice/conversationrelay/onboarding) и заполни профиль Individual: без него Twilio разрешает меньше звонков одновременно.
+1. На пробном аккаунте ConversationRelay закрыт. Переведи [аккаунт Twilio](https://console.twilio.com) на платный (Upgrade). Выбери **Individual**. Понадобятся карта, имя и адрес латиницей и пополнение, обычно от $20. Могут попросить удостоверение и селфи. Автопополнение оставь выключенным.
+2. Открой **Communications → Trust Hub → Profiles**. Если профиля Individual там нет, создай его: проверка занимает до двух дней, а без профиля Twilio разрешает меньше звонков одновременно.
+3. Пробный номер при переходе пропадает, поэтому купи новый: американский, с Voice, около $1.15 в месяц.
+4. Открой **Communications → Voice → Settings → Privacy & Security** (в старой консоли **Voice → Settings → General**), прими **Predictive and Generative AI/ML Features Addendum** и нажми **Save**. Это единственный нужный шаг [со страницы ConversationRelay](https://www.twilio.com/docs/voice/conversationrelay/onboarding), TwiML App создавать не надо.
 
-Минута разговора стоит примерно 8 центов.
+Минута разговора стоит в Twilio примерно 8 центов. Номер американский, поэтому за звонок из Казахстана твой оператор возьмёт отдельно, как за международный.
 
 ## 2. Аккаунт Fly.io
 
@@ -24,24 +25,26 @@
 | Имя | Что вписать |
 | --- | --- |
 | `FLY_API_TOKEN` | токен из шага 2 |
-| `LOSTLINE_DESK_PASSWORD` | придуманный пароль для очереди сотрудника, его же укажешь судьям |
-| `TWILIO_AUTH_TOKEN` | Auth Token с главной страницы Twilio. Можно добавить позже, тогда пока не работает только телефон |
+| `LOSTLINE_DESK_PASSWORD` | придуманный длинный пароль для очереди сотрудника, только латинские буквы и цифры. Его же укажешь судьям |
+| `TWILIO_AUTH_TOKEN` | Auth Token с главной страницы Twilio. Можно добавить позже и ещё раз нажать **Run workflow**, до этого не работает только телефон |
 
 ## 4. Запуск
 
 1. Открой [Put online](https://github.com/danialmukash-cell/lostline/actions/workflows/deploy.yml) и нажми **Run workflow**. Первый запуск занимает несколько минут.
 2. Зелёная галочка значит, что сервер ответил снаружи. Адрес написан на странице запуска, обычно это `https://lostline.fly.dev`.
-3. Если имя `lostline` занято, поменяй строку `app = "lostline"` в [fly.toml](fly.toml) и нажми кнопку ещё раз.
+3. Если имя `lostline` занято, открой [fly.toml](fly.toml) на GitHub, нажми карандаш, поменяй имя в строке `app = "lostline"`, нажми **Commit changes** и запусти ещё раз.
 
 Та же кнопка обновляет сервер после изменений в коде. Заявки лежат на отдельном диске и при обновлении остаются.
 
 ## 5. Телефон
 
-1. В Twilio открой свой номер. В **A call comes in** выбери **Webhook**, метод **HTTP POST**, адрес `https://lostline.fly.dev/voice`.
+Адрес сервера бери со страницы запуска. Ниже он написан как `https://lostline.fly.dev`.
+
+1. В Twilio открой свой номер, затем **Configuration details → Voice and emergency address → Edit configuration details**. Выбери вариант, который начинается с **Webhook**, потом **Use Webhooks**, впиши `https://lostline.fly.dev/voice`, метод **POST**, и нажми **Save**. В старой консоли это поле **A call comes in**: **Webhook**, тот же адрес, **HTTP POST**, **Save configuration**.
 2. Позвони и пройди разговор из [README](README.md). Положи трубку, позвони ещё раз и спроси про заявку по номеру.
 3. Открой `https://lostline.fly.dev/desk`, логин `desk`, и проверь, что заявка появилась.
 
-Если в трубке слышна ошибка, загляни в Monitor → Logs → Errors в Twilio.
+Если в трубке слышна ошибка, загляни в Twilio в **Monitor → Debugger** (в старой консоли **Monitor → Logs → Errors**).
 
 ## Пока работают судьи
 
@@ -53,4 +56,4 @@
 
 ## Если Fly.io не подошёл
 
-Запасной вариант — [Render](https://render.com), около $7.25 в месяц, обычные дебетовые карты подходят. Войди через GitHub, выбери **New → Blueprint** и этот репозиторий. Render прочитает [render.yaml](render.yaml) и спросит токен Twilio и пароль очереди. Адрес будет вида `https://lostline.onrender.com`, в Twilio впиши его с `/voice` на конце.
+Запасной вариант — [Render](https://render.com), около $7.25 в месяц, обычные дебетовые карты подходят. Войди через GitHub, выбери **New → Blueprint** и этот репозиторий. Render прочитает [render.yaml](render.yaml) и спросит токен Twilio и пароль очереди. Адрес будет вида `https://lostline.onrender.com`, в Twilio впиши его с `/voice` на конце. После конкурса отключи Blueprint, потом удали сам сервис с диском, иначе оплата продолжится.
