@@ -1,0 +1,20 @@
+# Settings for Render, the second choice when Fly.io does not accept the card: about $7.25 a month.
+services:
+  - type: web
+    name: lostline
+    runtime: docker
+    region: virginia
+    plan: 0.5c-512mb
+    branch: main
+    numInstances: 1
+    autoDeployTrigger: "off"
+    healthCheckPath: /health
+    envVars:
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: LOSTLINE_DESK_PASSWORD
+        sync: false
+    disk:
+      name: reports
+      mountPath: /service/data
+      sizeGB: 1
