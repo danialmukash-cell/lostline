@@ -3,7 +3,7 @@
 
 Two orange backpacks came off the same train. A rider calls, corrects the line number and describes a toy hanging from the zipper. Mira finds a possible lead and asks permission to file it. A human at the transit desk decides whether the item goes home.
 
-[Русская инструкция](START_RU.md) · [Devpost copy and recording plan](DEVPOST.md) · [Architecture](ARCHITECTURE.md)
+[Live browser demo](https://lostline.hostless.app/) · [Русская инструкция](START_RU.md) · [Devpost copy and recording plan](DEVPOST.md) · [Architecture](ARCHITECTURE.md)
 
 ![Lostline browser demo with the voice assistant and three sample reports](docs/call-desk.png)
 
@@ -61,7 +61,7 @@ The included phone adapter is ready for live testing. Credentials, a phone numbe
 4. In the number’s incoming voice configuration set **A call comes in** to **Webhook**, method **HTTP POST**, URL `https://your-host/voice`. Replace the hostname. The signed webhook returns TwiML that starts a session at `wss://your-host/relay`. Both entrances reject unsigned traffic. `GET /health` reports configuration presence only.
 5. Call the number, test the three turns above, hang up and dial again. Speak the reference digit by digit or use the keypad. Press `*` to clear a partial keypad entry and `#` to finish one early. Half a reference may be spoken and the other half keyed. Test both input methods. A silent caller is asked twice and then released, so a forgotten call does not keep running. If you hear an error, inspect Twilio's Debugger, the exact external hostname, signature settings, proxy upgrades, account entitlements and your balance. Keep signature validation enabled.
 
-For a server with Python dependencies installed, run `python -m uvicorn app:app --host 0.0.0.0 --port 8000 --ws-max-size 65536 --no-access-log` behind the proxy. A Dockerfile is provided for linux/amd64 as an alternative. Mount a volume at `/service/data`. The container takes it over as root and then runs the server as UID 10001. Started as another user, it needs a volume that this user can write to. Use an edge rate limit, short call limits and spending alerts before public exposure.
+For a server with Python dependencies installed, run `python -m uvicorn app:app --host 0.0.0.0 --port 8000 --ws-max-size 65536 --no-access-log` behind the proxy. A Dockerfile is provided for linux/amd64 as an alternative. The image runs as UID 10001. For SQLite, mount a volume writable by that user at `/service/data`. For a root-owned disk on a host that permits changing UID, build with `--build-arg LOSTLINE_START_UID=0` to hand over the volume before dropping privileges. Use an edge rate limit, short call limits and spending alerts before public exposure.
 
 ## Verification
 
