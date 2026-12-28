@@ -1,6 +1,7 @@
 **
 !app.py
 !desk.py
+!serve.py
 !requirements.txt
 !agent/
 !agent/**

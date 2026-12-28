@@ -1,0 +1,81 @@
+# Puts the server online at Fly.io when somebody presses "Run workflow". It needs two repository
+# secrets, FLY_API_TOKEN and LOSTLINE_DESK_PASSWORD. TWILIO_AUTH_TOKEN can be added later.
+name: Put online
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  fly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash  # stops at the first failure, inside a pipe too
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: superfly/flyctl-actions/setup-flyctl@ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1  # 1.6
+        with:
+          version: 0.5.42
+      - name: Read the settings
+        env:
+          LOSTLINE_DESK_PASSWORD: ${{ secrets.LOSTLINE_DESK_PASSWORD }}
+        run: |
+          for name in FLY_API_TOKEN LOSTLINE_DESK_PASSWORD; do
+            [ -n "${!name}" ] || { echo "::error::Add the repository secret $name first."; exit 1; }
+          done
+          # A browser cannot sign in with other letters, and nobody would notice until then.
+          if printf %s "$LOSTLINE_DESK_PASSWORD" | tr -d '\r\n' | LC_ALL=C grep -q '[^ -~]'; then
+            echo "::error::LOSTLINE_DESK_PASSWORD may contain only Latin letters, digits and plain signs."; exit 1
+          fi
+          app=$(python3 -c 'import tomllib; print(tomllib.load(open("fly.toml", "rb"))["app"])')
+          echo "APP=$app" >> "$GITHUB_ENV"
+      - name: Create the app the first time
+        run: |
+          apps=$(flyctl apps list --quiet)
+          if ! tr -d ' \t' <<< "$apps" | grep -qx "$APP"; then
+            flyctl apps create "$APP" --org personal ||
+              { echo "::error::The app $APP was not created. If the name is taken, choose another one in fly.toml."; exit 1; }
+          fi
+      - name: Hand over the secrets
+        env:
+          LOSTLINE_DESK_PASSWORD: ${{ secrets.LOSTLINE_DESK_PASSWORD }}
+          TWILIO_AUTH_TOKEN: ${{ secrets.TWILIO_AUTH_TOKEN }}
+        run: |
+          for name in LOSTLINE_DESK_PASSWORD TWILIO_AUTH_TOKEN; do
+            value=$(printf %s "${!name}" | tr -d '\r\n')
+            if [ -n "$value" ]; then
+              printf '%s="""%s"""\n' "$name" "$value"
+            else
+              echo "::warning::$name is not set, so the phone line stays off." >&2
+            fi
+          done | flyctl secrets import --stage --app "$APP"
+      - name: Deploy
+        run: flyctl deploy --remote-only --ha=false --wait-timeout 10m --app "$APP"
+      - name: Ask the server from outside
+        run: |
+          # A new address can stay unknown for five minutes when it was asked for too early.
+          curl -fsS --retry 75 --retry-delay 5 --retry-all-errors "https://$APP.fly.dev/health" | tee health.json
+          {
+            echo "The desk is online: https://$APP.fly.dev"
+            echo
+            if grep -q '"phoneConfigured":true' health.json; then
+              echo "Webhook for the Twilio number (HTTP POST): https://$APP.fly.dev/voice"
+            else
+              echo "The phone line is off until the secret TWILIO_AUTH_TOKEN is added and this workflow runs again."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Look at the disk and the processor
+        continue-on-error: true  # only information, the server already answers
+        run: flyctl ssh console --app "$APP" -C "sh -c 'ls -ln /service/data; grep -c -m1 avx2 /proc/cpuinfo'"
